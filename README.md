@@ -233,7 +233,7 @@ BFF_JWT_SECRET=shared_secret_between_bff_and_api
 npm run dev
 ```
 
-The frontend will be available at **http://localhost:3000**.
+The home page is available at [http://localhost:3000](http://localhost:3000) and the simulator opens directly at [http://localhost:3000/explore](http://localhost:3000/explore).
 
 ### 3. Backend Setup (`sse3d-api`)
 
@@ -287,7 +287,7 @@ This section guides you through the complete user experience of Solar Explorer 3
 
 ### Step 1 — Solar System Overview (Didactic Scale)
 
-When you first open the application, you see the entire Solar System from a bird's-eye perspective. In **Didactic** mode, planet sizes are inflated so that every body — from tiny Mercury to giant Jupiter — is clearly visible.
+When you open the explorer, you see the entire Solar System from a bird's-eye perspective. In **Didactic** mode, planet sizes are inflated so that every body — from tiny Mercury to giant Jupiter — is clearly visible.
 
 ![Solar System in Didactic Scale — planets are enlarged for visibility](public/prints/Captura%20de%20tela%202026-03-20%20061423.png)
 

@@ -79,6 +79,7 @@ public/*
 public/basis/*
 !public/basis/basis_transcoder.js
 !public/basis/basis_transcoder.wasm
+!public/home/
 
 # Non-secret configuration templates
 !.env.local.example
