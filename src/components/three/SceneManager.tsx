@@ -11,6 +11,7 @@ import type { EphemerisData } from '@/lib/types';
 interface SceneManagerProps {
   children?: ReactNode;
   ephemerisData?: EphemerisData[];
+  showLoadingFallback?: boolean;
   onRendererInitializationError: (error: unknown) => void;
   onSceneError?: (error: AppError) => void;
 }
@@ -18,6 +19,7 @@ interface SceneManagerProps {
 export function SceneManager({
   children,
   ephemerisData,
+  showLoadingFallback = true,
   onRendererInitializationError,
   onSceneError,
 }: SceneManagerProps) {
@@ -25,7 +27,7 @@ export function SceneManager({
     <QualityTierProvider>
       <div className="fixed inset-0 overflow-hidden bg-[#000]">
         <SceneErrorBoundary onError={onSceneError}>
-          <Suspense fallback={<LoadingScreen />}>
+          <Suspense fallback={showLoadingFallback ? <LoadingScreen /> : null}>
             <SceneCanvas
               ephemerisData={ephemerisData}
               onRendererInitializationError={onRendererInitializationError}

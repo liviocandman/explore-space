@@ -12,23 +12,12 @@
   font-family: var(--font-geist-mono), monospace;
 }
 
-.backdrop,
 .hero::after {
+  content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-}
-
-.backdrop img {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: cover;
-}
-
-.hero::after {
-  content: "";
   background:
     linear-gradient(to bottom, #050c17ad, transparent 18% 78%, var(--hero-background)),
     linear-gradient(to right, #050c17e0, #050c1794 40%, #050c1721 68%, transparent);
@@ -82,14 +71,6 @@
 }
 
 @media (width < 48rem) {
-  .backdrop {
-    inset-block-start: 11%;
-  }
-
-  .backdrop img {
-    object-position: center top;
-  }
-
   .hero::after {
     background: linear-gradient(
       to bottom,
