@@ -72,7 +72,7 @@ vi.mock('./PlanetInfo', () => ({
     <button data-testid="planet-info" onClick={onAskAstronomer}>Ask astronomer</button>
   ),
 }));
-vi.mock('./DateSelector', () => ({ DateSelector: () => <div data-testid="date-selector" /> }));
+
 vi.mock('./AstronomerModal', () => ({ AstronomerModal: () => <div data-testid="astronomer-modal" /> }));
 vi.mock('./AuthModal', () => ({ AuthModal: () => <div data-testid="auth-modal" /> }));
 vi.mock('./FavoritesModal', () => ({ FavoritesModal: () => <div data-testid="favorites-modal" /> }));
