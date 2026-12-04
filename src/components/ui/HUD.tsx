@@ -223,7 +223,7 @@ export function HUD({
               onClick={toggleExpand}
             >
               <span className="font-semibold text-lg tracking-tight">
-                {selectedPlanet ? selectedPlanet.englishName : "Solar Explorer"}
+                {selectedPlanet ? selectedPlanet.englishName : "Explore Space"}
               </span>
               <span className="text-xs font-medium text-white/50 uppercase tracking-widest">
                 {isFallback ? "⚠️ Dados degradados" : "Tap to explore"}
@@ -267,7 +267,7 @@ export function HUD({
         {/* Header */}
         <div className="p-6 pb-4 border-b border-white/10 flex items-center justify-between">
           <h1 className="text-sm font-bold text-white/70 tracking-[0.15em] uppercase">
-            Solar Explorer
+            Explore Space
           </h1>
           <div className="flex items-center gap-1.5">
             {/* Favorites Toggle */}

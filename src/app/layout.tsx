@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Explore Space | Solar System Explorer",
+  title: "3D Solar System Explorer | Explore Space",
   description: "Explore the Solar System in 3D and see how the planets’ positions change over time.",
 };
 

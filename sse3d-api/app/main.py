@@ -54,9 +54,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Solar Explorer 3D API",
+    title="Explore Space API",
     version="1.0.0",
-    description="Backend Python for Solar Explorer 3D",
+    description="Backend Python for Explore Space",
     lifespan=lifespan,
 )
 
