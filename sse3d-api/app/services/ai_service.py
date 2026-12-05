@@ -31,7 +31,7 @@ def generate_system_prompt(
     parent_name: str | None,
 ) -> str:
     en_name, pt_name = BODY_LABELS.get(body_id, ("this body", "este corpo"))
-    base = "Você é o Astrônomo Virtual do Solar Explorer 3D. "
+    base = "Você é o Astrônomo Virtual do Explore Space. "
     rules = (
         "\nSeja conciso, científico e envolvente. "
         "Use no máximo 2 parágrafos curtos. "

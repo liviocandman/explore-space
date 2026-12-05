@@ -1,7 +1,6 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Providers } from "./providers";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,17 +12,9 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-// 1. Block native zoom from mobile browser (Pinch-to-zoom HTML)
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-};
-
 export const metadata: Metadata = {
-  title: "SSE3D | Solar System Explorer",
-  description: "Simulador Astrodinâmico Contínuo em Tempo Real baseado em dados da NASA JPL Horizons.",
+  title: "3D Solar System Explorer | Explore Space",
+  description: "Explore the Solar System in 3D and see how the planets’ positions change over time.",
 };
 
 export default function RootLayout({
@@ -36,7 +27,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <Providers>{children}</Providers>
+        {children}
       </body>
     </html>
   );

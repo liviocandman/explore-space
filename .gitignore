@@ -79,6 +79,11 @@ public/*
 public/basis/*
 !public/basis/basis_transcoder.js
 !public/basis/basis_transcoder.wasm
+!public/home/
+!public/ephemeris/
+public/ephemeris/*
+!public/ephemeris/planets-*.json
+!public/ephemeris/manifest.json
 
 # Non-secret configuration templates
 !.env.local.example

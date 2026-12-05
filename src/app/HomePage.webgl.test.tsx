@@ -28,8 +28,8 @@ vi.mock('@/hooks/useEphemeris', () => ({
 }));
 vi.mock('@/hooks/useLoadingProgress', () => ({
   useLoadingProgress: () => sceneMode.realCanvas
-    ? { stage: 'loading_textures', progress: 40 }
-    : { stage: 'ready' },
+    ? { stage: 'loading_textures', progress: 40, texturesLoaded: 2, texturesTotal: 5 }
+    : { stage: 'ready', progress: 100, texturesLoaded: 5, texturesTotal: 5 },
 }));
 vi.mock('@/hooks/useSessionMerge', () => ({ useSessionMerge: () => {} }));
 vi.mock('@/components/three/StoreInitializer', () => ({ StoreInitializer: () => null }));
@@ -95,6 +95,7 @@ describe('HomePage WebGL recovery', () => {
 
     const { rerender } = render(<HomePage initialFullOrbits={[]} />);
     expect(screen.getByText('Loading planet textures...')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Planet texture loading progress' })).toHaveValue(40);
     expect(requestProbeContext).toHaveBeenCalled();
     act(() => { window.dispatchEvent(new Event('resize')); });
 

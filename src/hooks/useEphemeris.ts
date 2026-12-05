@@ -5,12 +5,15 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EphemerisData, EphemerisResponse, DataSource, OrbitLineProfile } from "@/lib/types";
 import { USE_BACKEND_ORBIT_READY } from "@/lib/types";
 import { isFallbackSource } from "@/lib/ephemerisStatus";
 import { parseRetryAfter } from "@/lib/trajectoryRequestErrors";
+import { coversInstant, explorePackage, fetchExplorePackage, prepareCoveredPlanets, sampleCoveredPlanets } from "@/lib/exploreEphemeris";
+import { useSolarStore } from "@/store/solarStore";
+import { TRAJECTORY_DAY_MS } from "@/lib/trajectoryRequestWindow";
 import { toast } from "sonner";
 
 // --- Types ---
@@ -40,6 +43,7 @@ export type EphemerisErrorType =
   | "UNKNOWN_ERROR";
 
 interface UseEphemerisOptions {
+  exploreBootstrap?: boolean;
   date?: string; // YYYY-MM-DD format
   spanDays?: number;
   autoFetch?: boolean;
@@ -193,10 +197,10 @@ async function fetchEphemeris({
 
     const result: EphemerisResponse = await response.json();
 
-    if (!result.data || !Array.isArray(result.data)) {
+    if (!result?.meta?.source || !Array.isArray(result.data)) {
       throw new EphemerisFetchError(
         "VALIDATION_ERROR",
-        "Invalid API response format: missing data array",
+        "Invalid API response format: missing data or source",
         false,
       );
     }
@@ -266,7 +270,8 @@ async function fetchEphemeris({
 
 export function useEphemeris(options: UseEphemerisOptions = {}) {
   const {
-    date = new Date().toISOString().split("T")[0],
+    date: baseDate = new Date().toISOString().split("T")[0],
+    exploreBootstrap = false,
     spanDays = 30,
     autoFetch = true,
     timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -275,6 +280,11 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
     orbitLineOnly = false,
   } = options;
 
+  // The planetary API's date is the inclusive END of its UTC window. End
+  // tomorrow so today's afternoon and evening can replace the local samples.
+  const date = exploreBootstrap
+    ? new Date(Date.parse(baseDate) + TRAJECTORY_DAY_MS).toISOString().slice(0, 10)
+    : baseDate;
   const queryClient = useQueryClient();
   const [fallbackData, setFallbackData] = useState<EphemerisData[] | null>(
     null,
@@ -302,10 +312,33 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
     networkMode: "always",
   });
 
+  const inPackageWindow = useSolarStore(state =>
+    exploreBootstrap && coversInstant(explorePackage, state.currentTime.getTime()));
+  const bootstrap = useQuery({
+    queryKey: ["explore-ephemeris", explorePackage.url],
+    queryFn: fetchExplorePackage,
+    enabled: autoFetch && inPackageWindow,
+    staleTime: Infinity,
+    retry: false,
+    networkMode: "always",
+  });
+  const apiWindow = useMemo(() =>
+    exploreBootstrap && !query.isPlaceholderData && query.data?.meta.requestedDate === date
+      ? prepareCoveredPlanets(query.data) : null,
+  [date, exploreBootstrap, query.data, query.isPlaceholderData]);
+  const apiCoversTime = useSolarStore(state => coversInstant(apiWindow, state.currentTime.getTime()));
+  const local = autoFetch && inPackageWindow ? bootstrap.data : undefined;
+  const window = apiCoversTime ? apiWindow : local;
+  // Keep scene inputs stable during playback. The existing frame loop samples
+  // these trajectories continuously once the initial positions are mounted.
+  const sampled = useMemo(() => window && sampleCoveredPlanets(window, useSolarStore.getState().currentTime.getTime()), [window]);
+  const waitingForPackage = autoFetch && inPackageWindow && bootstrap.isPending && !apiCoversTime;
+  const usingPackage = !!local && !apiCoversTime;
+
   const COLD_START_THRESHOLD_MS = 1000;
 
   useEffect(() => {
-    if (!query.isFetching) return;
+    if (!query.isFetching || usingPackage) return;
 
     const timer = setTimeout(() => {
       if (query.isFetching) {
@@ -320,7 +353,7 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
       clearTimeout(timer);
       toast.dismiss("cold-start-toast");
     };
-  }, [query.isFetching]);
+  }, [query.isFetching, usingPackage]);
 
   useEffect(() => {
     if (!query.data || query.isPlaceholderData) return;
@@ -335,7 +368,7 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
   }, [query.data, query.isPlaceholderData]);
 
   useEffect(() => {
-    if (!query.error || query.error.isAbort) return;
+    if (!query.error || query.error.isAbort || usingPackage || waitingForPackage) return;
 
     let cancelled = false;
     const timeoutId = setTimeout(() => {
@@ -360,15 +393,16 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-  }, [query.error]);
+  }, [query.error, usingPackage, waitingForPackage]);
 
-  const data = query.data?.data ?? fallbackData ?? [];
+  const displayed = window?.response ?? (waitingForPackage ? undefined : query.data);
+  const data = sampled ?? displayed?.data ?? (waitingForPackage ? null : fallbackData) ?? [];
   // Status follows the displayed payload, including successful mixed responses.
   // Keep it during retries until another response actually replaces these data.
-  const source: DataSource | null = query.data
-    ? query.data.meta.source : fallbackData !== null ? "FALLBACK_DATASET" : null;
+  const source: DataSource | null = displayed?.meta.source ??
+    (!waitingForPackage && fallbackData !== null ? "FALLBACK_DATASET" : null);
   const isFallback = isFallbackSource(source);
-  const isLoading = query.isFetching || isFallbackLoading;
+  const isLoading = waitingForPackage || (!window && (query.isFetching || isFallbackLoading));
 
   const retry = () => {
     setFallbackError(null);
@@ -403,7 +437,7 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
   return {
     data,
     isLoading,
-    error: query.error ? fallbackError : null,
+    error: query.error && !window && !waitingForPackage ? fallbackError : null,
     source,
     isFallback,
     retry,

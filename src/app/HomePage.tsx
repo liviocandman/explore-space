@@ -51,7 +51,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
     isFallback,
     retry,
     retryCount
-  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30 });
+  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, exploreBootstrap: true });
 
   // WebGL error detection
   const {
@@ -99,6 +99,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
   }, [source, isFallback, isLoading, ephemerisData.length, trajectoryBaseDate]);
 
   const showLoadingScreen = loadingProgress.stage !== 'ready' && !showErrorOverlay;
+  const showSceneControls = !showLoadingScreen && !showErrorOverlay;
 
   return (
     <>
@@ -139,12 +140,13 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
       {isWebGLSupported && !fatalSceneError && (
         <SceneManager
           ephemerisData={ephemerisData}
+          showLoadingFallback={showSceneControls}
           onRendererInitializationError={handleRendererInitializationError}
           onSceneError={setFatalSceneError}
         />
       )}
 
-      {!showLoadingScreen && !showErrorOverlay && (
+      {showSceneControls && (
         <HUD
           isFallback={isFallback}
         />

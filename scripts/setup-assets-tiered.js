@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // ==============================================================================
-// 🪐 Solar Explorer 3D - Tiered Asset Manager
+// Tiered Asset Manager
 // ==============================================================================
 // Downloads high-resolution textures from official NASA/scientific sources
 // and generates Low (1k), Mid (2k) and High (4k+) tiers automatically.

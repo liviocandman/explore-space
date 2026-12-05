@@ -6,10 +6,16 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import type { LoadingStage, LoadingProgress } from '@/components/ui/LoadingScreen';
 import { getTextureReadiness, getEssentialTextureIds, subscribeTextureReadiness } from '@/lib/textureReadiness';
 
-// --- Hook ---
+type LoadingStage = 'initializing' | 'fetching_data' | 'loading_textures' | 'ready';
+
+export interface LoadingProgress {
+  stage: LoadingStage;
+  progress: number | null;
+  texturesLoaded: number;
+  texturesTotal: number;
+}
 
 interface UseLoadingProgressOptions {
   isApiLoading: boolean;
@@ -35,26 +41,13 @@ export function useLoadingProgress({
     return 'initializing';
   })();
 
-  // Calculate progress percentage
-  const calculateProgress = (): number => {
-    switch (stage) {
-      case 'initializing':
-        return 5;
-      case 'fetching_data':
-        return 20;
-      case 'loading_textures':
-        // 20-95% range for texture loading
-        return 20 + (texturesLoaded / texturesTotal) * 75;
-      case 'ready':
-        return 100;
-      default:
-        return 0;
-    }
-  };
+  let progress: number | null = null;
+  if (stage === 'loading_textures') progress = Math.round((texturesLoaded / texturesTotal) * 100);
+  if (stage === 'ready') progress = 100;
 
   return {
     stage,
-    progress: Math.round(calculateProgress()),
+    progress,
     texturesLoaded,
     texturesTotal,
   };
