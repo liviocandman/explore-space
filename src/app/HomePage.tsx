@@ -51,7 +51,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
     isFallback,
     retry,
     retryCount
-  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30 });
+  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, exploreBootstrap: true });
 
   // WebGL error detection
   const {
