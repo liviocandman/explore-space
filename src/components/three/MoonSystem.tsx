@@ -5,6 +5,7 @@
 import { useRef, useState, Suspense, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useLocator } from './BodyLocators';
 import { MoonSurfaceMaterial } from './MoonSurfaceMaterial';
 import { bodySelectionData } from '@/lib/bodyPresentation';
 import TrailLine from './TrailLine';
@@ -30,7 +31,7 @@ import { clockRuntime } from '@/lib/time/clockRuntime';
 import type { EphemerisTrajectory } from '@/lib/types';
 import { USE_BACKEND_ORBIT_READY } from '@/lib/types';
 import { resolveMoonFrame } from '@/lib/simulation/frameResolvers';
-import { focusSceneBody } from './scene/usePlanetInteraction';
+import { focusSceneBody, selectSceneBody } from './scene/usePlanetInteraction';
 import { useExperienceStore } from '@/store/experienceStore';
 import { FRAME_PRIORITIES } from '@/lib/framePriorities';
 
@@ -130,6 +131,8 @@ function MoonMesh({
   // Keep the absolute parent KM prop available for future root-level moon rendering.
   void worldParentPositionKm;
   const meshRef = useRef<THREE.Mesh>(null);
+  const hitbox = useRef<THREE.Mesh>(null);
+  useLocator(bodyId, meshRef, hitbox, parentId);
   const groupRef = useRef<THREE.Group>(null);
   const lookupCacheRef = useRef(createTemporalLookupCache());
   const parentLookupCacheRef = useRef(createTemporalLookupCache());
@@ -204,13 +207,13 @@ function MoonMesh({
   const name = config.englishName;
 
   const handleClick = () => {
-    setSelectedPlanet({
+    selectSceneBody({
       bodyId,
       name: config.name,
       englishName: config.englishName,
       parentId,
       parentName,
-    });
+    }, { setSelectedPlanet, resetTravel, setViewMode, setTravelTarget });
   };
 
   const handleDoubleClick = () => {
@@ -240,7 +243,7 @@ function MoonMesh({
 
   return (
     <group name={bodyId} ref={groupRef} visible={!isDataLoading}>
-      <mesh {...events} userData={bodySelectionData(bodyId, 'hitbox')} geometry={HITBOX_SPHERE} scale={isDataLoading ? 0 : hitboxRadius} renderOrder={-1} dispose={null}>
+      <mesh ref={hitbox} {...events} userData={bodySelectionData(bodyId, 'hitbox')} geometry={HITBOX_SPHERE} scale={isDataLoading ? 0 : hitboxRadius} renderOrder={-1} dispose={null}>
         <meshBasicMaterial visible={false} />
       </mesh>
 

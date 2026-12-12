@@ -96,12 +96,17 @@ describe('HUD', () => {
   it('toggles orbit guides and hides the HUD without switching perspectives', () => {
     render(<HUD />);
     expect(screen.queryByRole('button', { name: /Cinema|Atlas|Voo|Próximo planeta/ })).toBeNull();
+    const names = screen.getByRole('button', { name: 'Nomes' });
+    expect(names).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(names);
+    expect(useExperienceStore.getState().namesVisible).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Órbitas' }));
     expect(useExperienceStore.getState().orbitsVisible).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Ocultar interface' }));
     expect(screen.queryByRole('button', { name: 'Órbitas' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Mostrar interface' }));
     expect(screen.getByRole('button', { name: 'Órbitas' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Nomes' })).toHaveAttribute('aria-pressed', 'true');
     expect(solarState.toggleViewMode).not.toHaveBeenCalled();
   });
 

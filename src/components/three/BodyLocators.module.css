@@ -1,0 +1,77 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+
+.planet, .moon, .group {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  --tint: color-mix(in srgb, currentColor 76%, white);
+  --size: 17px;
+  --dot: 6px;
+}
+.moon { --size: 12px; --dot: 4px; }
+.layer :is(.planet, .moon, .group)::before,
+.layer :is(.planet, .moon, .group)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.layer :is(.planet, .moon, .group)::before {
+  width: var(--dot);
+  height: var(--dot);
+  background: var(--tint);
+  box-shadow: 0 0 7px var(--tint), 0 0 14px currentColor;
+}
+.layer :is(.planet, .moon, .group)::after {
+  width: var(--size);
+  height: var(--size);
+  border: 1px solid var(--tint);
+  opacity: .68;
+  box-shadow: 0 0 3px #02060d88;
+}
+.layer :is(.active, .group:hover, .group:focus-visible)::after {
+  width: 26px;
+  height: 26px;
+  opacity: 1;
+  border-color: #ffe3b1;
+  box-shadow: 0 0 10px #ffdeb045;
+}
+.layer span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e3ebf8;
+  text-shadow: 0 1px 3px black, 0 0 5px black, 0 0 8px black;
+  pointer-events: none;
+}
+.active span, .group:hover span { color: #ffe3b1; }
+.group {
+  width: 38px;
+  height: 38px;
+  margin: -19px;
+  color: #ffbe59;
+  cursor: zoom-in;
+  pointer-events: auto;
+  --size: 24px;
+  --dot: 7px;
+}
+.layer .group::after { border-style: dashed; }
+@media (prefers-reduced-motion: no-preference) {
+  .layer :is(.planet, .moon, .group)::after {
+    transition: opacity .16s, width .16s, height .16s, box-shadow .16s;
+  }
+}

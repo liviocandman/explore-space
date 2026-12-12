@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  CircleAlert, Eye, EyeOff,
+  CircleAlert, Eye, EyeOff, Tags,
   Heart, Info, Maximize, Minus, Navigation, Orbit, Plus, RotateCcw, Ruler, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -96,7 +96,7 @@ export function HUD({ isFallback = false }: HUDProps) {
   const selection = useSolarStore(s => s.selectedPlanet);
   const viewMode = useSolarStore(s => s.viewMode);
   const toggleScale = useSolarStore(s => s.toggleViewMode);
-  const { orbitsVisible, toggleOrbits, hudVisible, toggleHUD, zoomBy, showSystem } = useExperienceStore();
+  const { orbitsVisible, toggleOrbits, namesVisible, toggleNames, hudVisible, toggleHUD, zoomBy, showSystem } = useExperienceStore();
   const openFavorites = useUIStore(s => s.openFavorites);
   const { data: favorites = [] } = useFavorites();
   const isAuthOpen = useUIStore(s => s.isAuthModalOpen);
@@ -120,6 +120,9 @@ export function HUD({ isFallback = false }: HUDProps) {
             <div className={styles.tools}>
               <button onClick={toggleOrbits} aria-label="Órbitas" aria-pressed={orbitsVisible} title="Mostrar ou ocultar órbitas">
                 <Orbit /><span>Órbitas</span>
+              </button>
+              <button onClick={toggleNames} aria-label="Nomes" aria-pressed={namesVisible} title="Mostrar ou ocultar nomes">
+                <Tags /><span>Nomes</span>
               </button>
               <button onClick={toggleScale} aria-label="Escala realista" aria-pressed={viewMode === 'realistic'} title="Alternar escala">
                 <Ruler /><span>{viewMode === 'realistic' ? 'Realista' : 'Didática'}</span>

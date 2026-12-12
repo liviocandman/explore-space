@@ -3,6 +3,8 @@ import { useSolarStore } from './solarStore';
 
 interface ExperienceState {
   hudVisible: boolean;
+  namesVisible: boolean;
+  toggleNames: () => void;
   orbitsVisible: boolean;
   toggleOrbits: () => void;
   resetVersion: number;
@@ -16,6 +18,8 @@ interface ExperienceState {
 // Presentation choices are independent of the simulation clock and physical scale.
 export const useExperienceStore = create<ExperienceState>(set => ({
   hudVisible: true,
+  namesVisible: false,
+  toggleNames: () => set(state => ({ namesVisible: !state.namesVisible })),
   orbitsVisible: true,
   toggleOrbits: () => set(state => ({ orbitsVisible: !state.orbitsVisible })),
   resetVersion: 0,

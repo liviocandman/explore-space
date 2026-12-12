@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Canvas, events as createPointerEvents, type CanvasProps } from '@react-three/fiber';
 import { overviewPosition } from '@/lib/cameraConfig';
 import { PerspectiveCamera, WebGLRenderer } from 'three';
@@ -9,6 +9,7 @@ import { useSolarStore } from '@/store/solarStore';
 import { useShallow } from 'zustand/react/shallow';
 import { KM_TO_UNIT } from '@/lib/scales';
 import { CameraController } from '@/hooks/useCameraAnimation';
+import { BodyLocators, LocatorOverlay, type LocatorNodes } from './BodyLocators';
 import { ScaleReadout } from './ScaleReadout';
 import { SceneEffects } from './SceneEffects';
 import { SceneControls } from './SceneControls';
@@ -40,6 +41,7 @@ type RendererFactory = Extract<CanvasProps['gl'], (defaults: never) => Promise<u
 // --- Component ---
 
 export function SceneCanvas({ children, ephemerisData, onRendererInitializationError }: SceneCanvasProps) {
+  const [nodes] = useState<LocatorNodes>(() => new Map());
   const { tier, settings } = useQualityTier();
   const rendererAttempt = useRef<{ canvas: EventTarget; result: Promise<WebGLRenderer> } | null>(null);
 
@@ -87,36 +89,41 @@ export function SceneCanvas({ children, ephemerisData, onRendererInitializationE
   );
 
   return (
-    <Canvas
-      data-solar-scene
-      camera={CAMERA_CONFIG}
-      onCreated={({ camera }) => {
-        if (camera instanceof PerspectiveCamera) {
-          camera.position.set(...overviewPosition(camera.aspect, camera.fov));
-          camera.lookAt(0, 0, 0);
-        }
-      }}
-      dpr={[1, settings.devicePixelRatio]}
-      gl={createRenderer}
-      events={state => ({ ...createPointerEvents(state), filter: items => filterSceneIntersections(items) })}
-      style={{ width: '100%', height: '100%' }}
-      onPointerMissed={() => {
-        setSelectedPlanet(null);
-        resetTravel();
-      }}
-    >
-      <SceneEffects tier={tier} />
-      <SceneControls />
-      <GlobalTimeController />
-      <TrajectoryManager />
-      <SolarSystemLayer ephemerisData={ephemerisData} />
-      <CameraController
-        targetPositionKm={travelTarget}
-        targetRadiusKm={travelTargetRadius ? travelTargetRadius / KM_TO_UNIT : undefined}
-        targetId={selectedPlanet?.bodyId}
-      />
-      <ScaleReadout />
-      {children}
-    </Canvas>
+    <>
+      <Canvas
+        data-solar-scene
+        camera={CAMERA_CONFIG}
+        onCreated={({ camera }) => {
+          if (camera instanceof PerspectiveCamera) {
+            camera.position.set(...overviewPosition(camera.aspect, camera.fov));
+            camera.lookAt(0, 0, 0);
+          }
+        }}
+        dpr={[1, settings.devicePixelRatio]}
+        gl={createRenderer}
+        events={state => ({ ...createPointerEvents(state), filter: items => filterSceneIntersections(items).slice(0, 1) })}
+        style={{ width: '100%', height: '100%' }}
+        onPointerMissed={() => {
+          setSelectedPlanet(null);
+          resetTravel();
+        }}
+      >
+        <SceneEffects tier={tier} />
+        <SceneControls />
+        <GlobalTimeController />
+        <TrajectoryManager />
+        <BodyLocators nodes={nodes}>
+          <SolarSystemLayer ephemerisData={ephemerisData} />
+        </BodyLocators>
+        <CameraController
+          targetPositionKm={travelTarget}
+          targetRadiusKm={travelTargetRadius ? travelTargetRadius / KM_TO_UNIT : undefined}
+          targetId={selectedPlanet?.bodyId}
+        />
+        <ScaleReadout />
+        {children}
+      </Canvas>
+      <LocatorOverlay nodes={nodes} />
+    </>
   );
 }

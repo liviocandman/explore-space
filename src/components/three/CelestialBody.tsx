@@ -54,7 +54,8 @@ import { SingletonKTX2Loader, getSharedKTX2Loader } from "@/lib/SingletonKTX2Loa
 
 import { markEssentialTextureReady } from '@/lib/textureReadiness';
 import { useQualityTier } from '@/contexts/QualityTierContext';
-import { getPlanetConfig, type TextureTier } from '@/lib/textureConfig';
+import { useLocator } from './BodyLocators';
+import type { TextureTier } from '@/lib/textureConfig';
 import { useTexturePromotion } from '@/hooks/useTexturePromotion';
 
 export function CelestialBody({
@@ -88,11 +89,9 @@ export function CelestialBody({
   useEffect(() => markEssentialTextureReady(bodyId), [bodyId]);
   const promotedTexture = useTexturePromotion(meshRef, textureUrl, tier as TextureTier);
 
-
-  const marker = useRef<THREE.Mesh>(null);
   const hitbox = useRef<THREE.Mesh>(null);
   const [isHovered, setIsHovered] = useState(false);
-  const { camera, size } = useThree();
+  useLocator(bodyId, meshRef, hitbox);
 
   const absPositionKmRef = useRef(new THREE.Vector3());
   const lookupCacheRef = useRef(createTemporalLookupCache());
@@ -186,20 +185,6 @@ export function CelestialBody({
         const visualSpin = state.clock.elapsedTime * speed * 60 * direction;
 
         meshRef.current.rotation.y = baseRotation + visualSpin;
-      }
-    }
-
-    // Keep the true position and radius. Add a small locator for distant
-    // planets in didactic scale only and a wider, invisible picking area.
-    if (groupRef.current && camera instanceof THREE.PerspectiveCamera && size.height) {
-      const distance = camera.position.distanceTo(groupRef.current.position);
-      const unitsPerPixel = distance * 2 / (camera.projectionMatrix.elements[5] * size.height);
-      if (marker.current) {
-        marker.current.visible = radius < unitsPerPixel * 3;
-        marker.current.scale.setScalar(unitsPerPixel * (isHovered ? 5 : 3));
-      }
-      if (hitbox.current) {
-        hitbox.current.scale.setScalar(Math.max(radius * 1.2, unitsPerPixel * 8));
       }
     }
   }, FRAME_PRIORITIES.BODIES);
@@ -299,12 +284,6 @@ export function CelestialBody({
         </mesh>
       )}
 
-
-      {hudVisible && viewMode === 'didactic' && (
-        <mesh ref={marker} visible={false} geometry={HITBOX_SPHERE} dispose={null}>
-          <meshBasicMaterial color={isHovered ? '#ffffff' : getPlanetConfig(bodyId)?.fallbackColor} toneMapped={false} />
-        </mesh>
-      )}
       {children}
     </group>
   );

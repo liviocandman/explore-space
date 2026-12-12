@@ -248,8 +248,10 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
     } else if (command.zoomVersion !== commands.current.zoomVersion) {
       const distance = Math.max(camera.position.distanceTo(orbitTarget), CAMERA_CONFIG.MIN_FOCUS_OFFSET);
       const next = (zoomRef.current?.to ?? distance) / command.zoomFactor;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       zoomRef.current = {
-        start: performance.now(), from: distance, duration: 230,
+        start: performance.now(), from: distance,
+        duration: reducedMotion ? 1 : command.zoomFactor > 2 ? 720 : 230,
         to: THREE.MathUtils.clamp(next, framing?.minDistance ?? CAMERA_CONFIG.MIN_FOCUS_OFFSET, CAMERA_CONFIG.MAX_DISTANCE),
       };
     }
