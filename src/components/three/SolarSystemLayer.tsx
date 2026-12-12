@@ -3,6 +3,7 @@
 import { useFullOrbits } from '@/hooks/useFullOrbits';
 import { useQualityTier } from '@/contexts/QualityTierContext';
 import { useSolarStore } from '@/store/solarStore';
+import { useExperienceStore } from '@/store/experienceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { Sun } from './Sun';
 import { CelestialBody } from './CelestialBody';
@@ -27,6 +28,9 @@ interface SolarSystemLayerProps {
 
 export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
   const { tier } = useQualityTier();
+  const hudVisible = useExperienceStore(state => state.hudVisible);
+  const focused = useSolarStore(state => state.cameraFocusBodyId);
+  const overview = !focused || focused === SUN_BODY_ID;
 
   const {
     selectedPlanet,
@@ -83,7 +87,7 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
     <>
       <Sun viewMode={viewMode} absolutePositionKm={sunAbsolutePositionKm} />
 
-      {planetsToRender.map((planet) => {
+      {hudVisible && overview && planetsToRender.map((planet) => {
         if (!planet) return null;
         return (
           <PlanetTrajectoryGroup
@@ -98,6 +102,7 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
         return (
           <group key={planet.bodyId}>
             <CelestialBody
+              sunPositionKm={sunAbsolutePositionKm}
               bodyId={planet.bodyId}
               name={planet.name}
               englishName={planet.englishName}
@@ -131,7 +136,7 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
                     tier={tier}
                   />
                 )}
-              {selectedPlanetData?.bodyId === planet.bodyId && (
+              {hudVisible && overview && selectedPlanetData?.bodyId === planet.bodyId && (
                 <SelectionRing
                   position={[0, 0, 0]}
                   radius={selectedPlanetData.radius}

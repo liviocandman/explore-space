@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { Children, isValidElement, type RefObject } from 'react';
+import { Children, isValidElement, type ComponentProps, type RefObject } from 'react';
 import * as THREE from 'three';
 import { useFrame, useLoader, useThree, type RootState } from '@react-three/fiber';
 import { CelestialBody } from './CelestialBody';
 import { useSolarStore } from '@/store/solarStore';
 import { buildTrajectorySegments } from '@/lib/trajectoryEngine';
 import { clockRuntime } from '@/lib/time/clockRuntime';
+import { useExperienceStore } from '@/store/experienceStore';
+import { PlanetAtmosphere, PlanetSurface, SaturnRings } from './PlanetSurface';
 
 vi.mock('@react-three/fiber', () => ({ useFrame: vi.fn(), useThree: vi.fn(), useLoader: vi.fn() }));
 vi.mock('@react-three/drei', () => ({ Text: 'text', Billboard: 'billboard' }));
@@ -23,15 +25,62 @@ const trajectory = [0, 10].map(second => ({ timestamp: new Date(START + second *
 describe('CelestialBody rotation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useExperienceStore.setState(useExperienceStore.getInitialState(), true);
     const camera = new THREE.PerspectiveCamera(45, 1.6, 0.00001, 50000);
     camera.position.z = 500; camera.updateMatrixWorld();
     const threeState = { camera, gl: {}, size: { width: 1440, height: 900 } } as RootState;
     vi.mocked(useThree).mockImplementation(((selector?: (state: RootState) => unknown) =>
       selector ? selector(threeState) : threeState) as typeof useThree);
     vi.mocked(useLoader).mockReturnValue(new THREE.Texture() as never);
-    useSolarStore.setState({ renderOrigin: { x: 0, y: 0, z: 0 }, selectedPlanet: null,
+    useSolarStore.setState({ renderOrigin: { x: 0, y: 0, z: 0 }, selectedPlanet: null, cameraFocusBodyId: '10',
       masterTrajectorySegments: { '399': buildTrajectorySegments(trajectory, '399') } });
     clockRuntime.setTimeMs(START);
+  });
+
+  it.each([
+    ['399', 'atlas', true, true, true],
+    ['399', 'atlas', false, true, false],
+    ['399', 'atlas', true, false, false],
+    ['699', 'atlas', true, true, false],
+    ['399', 'cinema', true, true, false],
+    ['399', 'flight', true, true, false],
+  ] as const)('gates the surface grid by focus %s, mode %s, HUD %s and grid %s', (focus, mode, hudVisible, gridVisible, visible) => {
+    useSolarStore.setState({ cameraFocusBodyId: focus });
+    useExperienceStore.setState({ mode, hudVisible, gridVisible });
+    const { result } = renderHook(() => CelestialBody({
+      bodyId: '399', name: 'Terra', englishName: 'Earth', position: [149.6, 0, 0],
+      radius: 0.006371, textureUrl: '/earth.ktx2', sunPositionKm: { x: 149600000, y: 2, z: 0 },
+    }));
+    const tilt = result.current.props.children[1];
+    const [mesh, rings, atmosphere] = tilt.props.children;
+    const surface = mesh.props.children;
+    if (!isValidElement<ComponentProps<typeof PlanetSurface>>(surface) || surface.type !== PlanetSurface) {
+      throw new Error('Surface missing');
+    }
+    expect(surface.props.grid).toBe(visible);
+    expect(rings).toBe(false);
+    expect(atmosphere?.type === PlanetAtmosphere).toBe(focus === '399');
+    // Sun direction is derived from absolute km, independent of render origin.
+    (result.current.props.ref as RefObject<THREE.Group>).current = new THREE.Group();
+    const frame = vi.mocked(useFrame).mock.calls[0][0];
+    for (const origin of [0, 149600000]) {
+      useSolarStore.setState({ renderOrigin: { x: origin, y: 0, z: 0 } });
+      frame({} as RootState, 1 / 60);
+      expect(surface.props.sunlight.toArray()).toEqual([0, 1, 0]);
+    }
+  });
+
+  it('keeps the shadow receiver and rings co-tilted at the current visual radius', () => {
+    const { result } = renderHook(() => CelestialBody({
+      bodyId: '699', name: 'Saturno', englishName: 'Saturn', position: [200, 0, 0],
+      radius: 0.06, axialTilt: 26.73, textureUrl: '/saturn.ktx2',
+    }));
+    const tilt = result.current.props.children[1];
+    const [mesh, rings] = tilt.props.children;
+    expect(rings.type).toBe(SaturnRings);
+    expect(rings.props.radius).toBe(mesh.props.scale);
+    expect(rings.props.sunlight).toBe(mesh.props.children.props.sunlight);
+    expect(tilt.props.rotation[0]).toBeCloseTo(-THREE.MathUtils.degToRad(mesh.props.children.props.axialTilt));
   });
 
   it.each([

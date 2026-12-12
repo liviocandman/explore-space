@@ -35,14 +35,7 @@ vi.mock('@/store/solarStore', () => {
   return { useSolarStore: mock };
 });
 
-vi.mock('lucide-react', () => ({
-  Play: () => <div data-testid="play" />,
-  Pause: () => <div data-testid="pause" />,
-  Calendar: () => <div data-testid="calendar" />,
-  RotateCcw: () => <div data-testid="rotate-ccw" />,
-  Rewind: () => <div data-testid="rewind" />,
-  FastForward: () => <div data-testid="fast-forward" />,
-}));
+
 
 describe('TimeTravelControls', () => {
   beforeEach(() => {
@@ -52,7 +45,8 @@ describe('TimeTravelControls', () => {
   it('resets to the current browser time from the Now button', () => {
     render(<TimeTravelControls />);
 
-    fireEvent.click(screen.getByText('Now'));
+    fireEvent.click(screen.getByRole('button', { name: 'Alterar data' }));
+    fireEvent.click(screen.getByText('Agora'));
 
     expect(solarState.resetToAnchorIntent).toHaveBeenCalledWith();
   });
@@ -60,12 +54,13 @@ describe('TimeTravelControls', () => {
   it('labels the clock and date selector as UTC', () => {
     render(<TimeTravelControls />);
     expect(screen.getByText('2026-03-26 00:00 UTC')).toBeInTheDocument();
-    expect(screen.getByLabelText('Simulation date (UTC)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Alterar data' }));
+    expect(screen.getByLabelText('Data da simulação (UTC)')).toBeInTheDocument();
   });
 
   it('steps time backward with Back button', () => {
     render(<TimeTravelControls />);
-    const backButton = screen.getByTitle('Back 15m');
+    const backButton = screen.getByTitle('Voltar 15 min');
     fireEvent.click(backButton);
 
     expect(solarState.stepByMsIntent).toHaveBeenCalledWith(-900000);
@@ -73,7 +68,7 @@ describe('TimeTravelControls', () => {
 
   it('steps time forward with Forward button', () => {
     render(<TimeTravelControls />);
-    const forwardButton = screen.getByTitle('Forward 15m');
+    const forwardButton = screen.getByTitle('Avançar 15 min');
     fireEvent.click(forwardButton);
 
     expect(solarState.stepByMsIntent).toHaveBeenCalledWith(900000);
@@ -82,7 +77,7 @@ describe('TimeTravelControls', () => {
   it('toggles playback when Play is clicked', () => {
     render(<TimeTravelControls />);
 
-    const playButton = screen.getByTestId('play');
+    const playButton = screen.getByRole('button', { name: 'Reproduzir' });
     fireEvent.click(playButton);
 
     expect(solarState.togglePlaybackIntent).toHaveBeenCalled();
@@ -91,27 +86,28 @@ describe('TimeTravelControls', () => {
   it('jumps to a selected date', () => {
     render(<TimeTravelControls />);
 
-    const jumpButton = screen.getByText('Jump');
+    fireEvent.click(screen.getByRole('button', { name: 'Alterar data' }));
+    fireEvent.change(screen.getByLabelText('Data da simulação (UTC)'), { target: { value: '2026-04-10' } });
+    const jumpButton = screen.getByText('Ir');
     fireEvent.click(jumpButton);
 
-    expect(solarState.jumpToDateUtcIntent).toHaveBeenCalledWith('2026-03-26');
+    expect(solarState.jumpToDateUtcIntent).toHaveBeenCalledWith('2026-04-10');
   });
 
   it('updates playback speed from the selector', () => {
     render(<TimeTravelControls />);
 
-    const select = screen.getByTitle('Playback speed');
+    const select = screen.getByLabelText('Velocidade da simulação');
     fireEvent.change(select, { target: { value: '3600' } });
 
     expect(solarState.setTimeMultiplier).toHaveBeenCalledWith(3600);
   });
 
-  it('reset uses browser time', () => {
+  it('can close the calendar without changing the time', () => {
     render(<TimeTravelControls />);
-
-    const resetButton = screen.getByTitle('Reset to Today');
-    fireEvent.click(resetButton);
-
-    expect(solarState.resetToAnchorIntent).toHaveBeenCalledWith();
+    fireEvent.click(screen.getByRole('button', { name: 'Alterar data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar calendário' }));
+    expect(screen.queryByLabelText('Data da simulação (UTC)')).toBeNull();
+    expect(solarState.jumpToDateUtcIntent).not.toHaveBeenCalled();
   });
 });

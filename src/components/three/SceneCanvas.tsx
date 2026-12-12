@@ -8,6 +8,7 @@ import { useSolarStore } from '@/store/solarStore';
 import { useShallow } from 'zustand/react/shallow';
 import { KM_TO_UNIT } from '@/lib/scales';
 import { CameraController } from '@/hooks/useCameraAnimation';
+import { OrbitalReadout } from './OrbitalReadout';
 import { SceneEffects } from './SceneEffects';
 import { SceneControls } from './SceneControls';
 import { GlobalTimeController } from './GlobalTimeController';
@@ -107,6 +108,7 @@ export function SceneCanvas({ children, ephemerisData, onRendererInitializationE
         targetRadiusKm={travelTargetRadius ? travelTargetRadius / KM_TO_UNIT : undefined}
         targetId={selectedPlanet?.bodyId}
       />
+      <OrbitalReadout />
       {children}
     </Canvas>
   );

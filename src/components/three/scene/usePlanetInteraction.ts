@@ -6,52 +6,54 @@ import { clockRuntime } from '@/lib/time/clockRuntime';
 import { getRadius } from '@/lib/scales';
 import { getPlanetConfig, PLANET_MOONS } from '@/lib/textureConfig';
 
-interface UsePlanetInteractionOptions {
-  ephemerisById: Record<string, EphemerisData>;
+interface NavigationActions {
   setSelectedPlanet: (planet: PlanetSelection | null) => void;
   resetTravel: () => void;
   setViewMode: (mode: ViewMode) => void;
   setTravelTarget: (position: { x: number; y: number; z: number }, radius: number) => void;
 }
 
-export function usePlanetInteraction({
-  ephemerisById,
-  setSelectedPlanet,
-  resetTravel,
-  setViewMode,
-  setTravelTarget,
-}: UsePlanetInteractionOptions) {
-  const handlePlanetClick = (bodyId: string) => {
-    resetTravel();
-    const planet = ephemerisById[bodyId];
+export function selectSceneBody(body: PlanetSelection | null, actions: NavigationActions) {
+  actions.resetTravel();
+  actions.setSelectedPlanet(body);
+}
 
-    if (planet) {
-      const config = getPlanetConfig(planet.bodyId);
-      setSelectedPlanet({
-        bodyId: planet.bodyId,
-        name: config?.name || planet.name,
-        englishName: config?.englishName || planet.name,
-      });
-    }
+export function focusSceneBody(body: PlanetSelection, actions: NavigationActions, payload?: EphemerisData) {
+  selectSceneBody(body, actions);
+  const id = body.bodyId;
+  const fallback = buildTrajectorySegments(payload?.trajectory ?? [], id);
+  const position = resolveCoveredTargetPosition(id, clockRuntime.getTimeMs(), fallback);
+  if (!position) return false;
+
+  const config = getPlanetConfig(id);
+  const radius = getRadius(id, config?.bodyClass ?? 'ROCKY_PLANET', 'realistic');
+  const multiplier = body.parentId ? 2 : PLANET_MOONS[id] ? 5 : 1;
+  actions.setViewMode('realistic');
+  actions.setTravelTarget(position, radius * multiplier);
+  return true;
+}
+
+export function planetSelection(planet: EphemerisData): PlanetSelection {
+  const config = getPlanetConfig(planet.bodyId);
+  return {
+    bodyId: planet.bodyId,
+    name: config?.name || planet.name,
+    englishName: config?.englishName || planet.name,
+  };
+}
+
+export function usePlanetInteraction({
+  ephemerisById, ...actions
+}: NavigationActions & { ephemerisById: Record<string, EphemerisData> }) {
+  const handlePlanetClick = (bodyId: string) => {
+    const planet = ephemerisById[bodyId];
+    if (planet) selectSceneBody(planetSelection(planet), actions);
+    else actions.resetTravel();
   };
 
   const handlePlanetDoubleClick = (bodyId: string) => {
     const planet = ephemerisById[bodyId];
-
-    if (planet) {
-      handlePlanetClick(bodyId);
-      const fallback = buildTrajectorySegments(planet.trajectory ?? [], bodyId);
-      const position = resolveCoveredTargetPosition(bodyId, clockRuntime.getTimeMs(), fallback);
-      if (!position) return;
-
-      const config = getPlanetConfig(planet.bodyId);
-      const realisticRadius = getRadius(planet.bodyId, config?.bodyClass || 'ROCKY_PLANET', 'realistic');
-      const moonSystemMultiplier = PLANET_MOONS[planet.bodyId] ? 5 : 1;
-      const cameraRadius = realisticRadius * moonSystemMultiplier;
-
-      setViewMode('realistic');
-      setTravelTarget(position, cameraRadius);
-    }
+    return !!planet && focusSceneBody(planetSelection(planet), actions, planet);
   };
 
   return { handlePlanetClick, handlePlanetDoubleClick };

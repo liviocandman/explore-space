@@ -17,6 +17,8 @@ import { clockRuntime } from "@/lib/time/clockRuntime";
 import { bodySelectionData } from '@/lib/bodyPresentation';
 import { resolvePlanetFrame } from "@/lib/simulation/frameResolvers";
 import { FRAME_PRIORITIES } from '@/lib/framePriorities';
+import { useExperienceStore } from '@/store/experienceStore';
+import { PlanetAtmosphere, PlanetSurface, SaturnRings } from './PlanetSurface';
 
 // --- Types ---
 
@@ -25,6 +27,7 @@ interface CelestialBodyProps {
   englishName: string;
   bodyId: string;
   position: [number, number, number];
+  sunPositionKm?: THREE.Vector3Like;
   trajectory?: EphemerisTrajectory[];
   radius: number;
   textureUrl: string;
@@ -62,6 +65,7 @@ export function CelestialBody({
   englishName,
   bodyId,
   position: initialPosition,
+  sunPositionKm,
   trajectory,
   radius,
   textureUrl,
@@ -78,6 +82,11 @@ export function CelestialBody({
   const groupRef = useRef<THREE.Group>(null);
   const gl = useThree((state) => state.gl);
   const { tier } = useQualityTier();
+  const focused = useSolarStore(state => state.cameraFocusBodyId === bodyId);
+  const showLabels = useSolarStore(state => !state.cameraFocusBodyId || state.cameraFocusBodyId === '10');
+  const hudVisible = useExperienceStore(state => state.hudVisible);
+  const grid = useExperienceStore(state => state.mode === 'atlas' && state.gridVisible && state.hudVisible);
+  const sunlight = useMemo(() => new THREE.Vector3(1, 0, 0), []);
 
   // KTX2 VRAM Optimized Loader
   const texture = useLoader(SingletonKTX2Loader as unknown as typeof THREE.Loader, textureUrl, () => {
@@ -120,10 +129,10 @@ export function CelestialBody({
 
   // Selection of shared geometry based on requested segments
   const sharedGeometry = useMemo(() => {
-    if (segments >= 64) return SPHERE_HIGH;
+    if (focused || segments >= 64) return SPHERE_HIGH;
     if (segments >= 32) return SPHERE_MID;
     return SPHERE_LOW;
-  }, [segments]);
+  }, [segments, focused]);
 
   // Animation loop
   useFrame((state) => {
@@ -162,6 +171,10 @@ export function CelestialBody({
           KM_TO_UNIT
         );
       }
+
+      // Absolute coordinates cancel the moving render origin, even during travel.
+      sunlight.set(sunPositionKm?.x ?? 0, sunPositionKm?.y ?? 0, sunPositionKm?.z ?? 0)
+        .sub(absPositionKmRef.current).normalize();
     }
 
     // 2. Planet rotation (Absolute orientation + Optional didactic spin)
@@ -275,7 +288,7 @@ export function CelestialBody({
         scale={hitboxRadius}
         dispose={null}
       >
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <meshBasicMaterial visible={false} />
       </mesh>
 
       {/* Axial tilt is applied around scene X because the canonical scene frame is
@@ -293,17 +306,22 @@ export function CelestialBody({
           scale={radius}
           dispose={null}
         >
-          <meshStandardMaterial
+          <PlanetSurface
+            bodyId={bodyId}
             map={promotedTexture ?? texture}
-            emissive={0x333333}
-            emissiveIntensity={0.05}
+            sunlight={sunlight}
+            axialTilt={axialTilt}
+            detailed={focused}
+            grid={focused && grid}
+            tier={tier}
           />
         </mesh>
-        {/* Future Rings will go here to stay tilted with planet */}
+        {bodyId === '699' && <SaturnRings radius={radius} sunlight={sunlight} tier={tier} />}
+        {focused && <PlanetAtmosphere bodyId={bodyId} radius={radius} sunlight={sunlight} />}
       </group>
 
       {/* Hover Ring - white elliptical border around planet */}
-      {isHovered && (
+      {isHovered && !focused && hudVisible && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <ringGeometry args={[ringInnerRadius, ringOuterRadius, 64]} />
           <meshBasicMaterial
@@ -317,7 +335,7 @@ export function CelestialBody({
 
 
       {/* 3D Text Label - white and above planet on hover */}
-      <Billboard follow lockX={false} lockY={false} lockZ={false}>
+      {showLabels && hudVisible && <Billboard follow lockX={false} lockY={false} lockZ={false}>
         <Text
           ref={labelRef}
           userData={bodySelectionData(bodyId, 'label')}
@@ -333,7 +351,7 @@ export function CelestialBody({
         >
           {englishName.toUpperCase()}
         </Text>
-      </Billboard>
+      </Billboard>}
       {children}
     </group>
   );

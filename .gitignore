@@ -80,6 +80,7 @@ public/basis/*
 !public/basis/basis_transcoder.js
 !public/basis/basis_transcoder.wasm
 !public/home/
+!public/experience/
 !public/ephemeris/
 public/ephemeris/*
 !public/ephemeris/planets-*.json
