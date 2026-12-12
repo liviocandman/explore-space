@@ -37,16 +37,8 @@ describe('CelestialBody rotation', () => {
     clockRuntime.setTimeMs(START);
   });
 
-  it.each([
-    ['399', 'atlas', true, true, true],
-    ['399', 'atlas', false, true, false],
-    ['399', 'atlas', true, false, false],
-    ['699', 'atlas', true, true, false],
-    ['399', 'cinema', true, true, false],
-    ['399', 'flight', true, true, false],
-  ] as const)('gates the surface grid by focus %s, mode %s, HUD %s and grid %s', (focus, mode, hudVisible, gridVisible, visible) => {
+  it.each(['399', '699'])('only adds the atmosphere to the focused body %s', focus => {
     useSolarStore.setState({ cameraFocusBodyId: focus });
-    useExperienceStore.setState({ mode, hudVisible, gridVisible });
     const { result } = renderHook(() => CelestialBody({
       bodyId: '399', name: 'Terra', englishName: 'Earth', position: [149.6, 0, 0],
       radius: 0.006371, textureUrl: '/earth.ktx2', sunPositionKm: { x: 149600000, y: 2, z: 0 },
@@ -57,7 +49,7 @@ describe('CelestialBody rotation', () => {
     if (!isValidElement<ComponentProps<typeof PlanetSurface>>(surface) || surface.type !== PlanetSurface) {
       throw new Error('Surface missing');
     }
-    expect(surface.props.grid).toBe(visible);
+    expect(surface.props.detailed).toBe(focus === '399');
     expect(rings).toBe(false);
     expect(atmosphere?.type === PlanetAtmosphere).toBe(focus === '399');
     // Sun direction is derived from absolute km, independent of render origin.

@@ -2,13 +2,14 @@
 
 import { useCallback, useRef, type ReactNode } from 'react';
 import { Canvas, events as createPointerEvents, type CanvasProps } from '@react-three/fiber';
-import { WebGLRenderer } from 'three';
+import { overviewPosition } from '@/lib/cameraConfig';
+import { PerspectiveCamera, WebGLRenderer } from 'three';
 import { useQualityTier } from '@/contexts/QualityTierContext';
 import { useSolarStore } from '@/store/solarStore';
 import { useShallow } from 'zustand/react/shallow';
 import { KM_TO_UNIT } from '@/lib/scales';
 import { CameraController } from '@/hooks/useCameraAnimation';
-import { OrbitalReadout } from './OrbitalReadout';
+import { ScaleReadout } from './ScaleReadout';
 import { SceneEffects } from './SceneEffects';
 import { SceneControls } from './SceneControls';
 import { GlobalTimeController } from './GlobalTimeController';
@@ -89,6 +90,12 @@ export function SceneCanvas({ children, ephemerisData, onRendererInitializationE
     <Canvas
       data-solar-scene
       camera={CAMERA_CONFIG}
+      onCreated={({ camera }) => {
+        if (camera instanceof PerspectiveCamera) {
+          camera.position.set(...overviewPosition(camera.aspect, camera.fov));
+          camera.lookAt(0, 0, 0);
+        }
+      }}
       dpr={[1, settings.devicePixelRatio]}
       gl={createRenderer}
       events={state => ({ ...createPointerEvents(state), filter: items => filterSceneIntersections(items) })}
@@ -108,7 +115,7 @@ export function SceneCanvas({ children, ephemerisData, onRendererInitializationE
         targetRadiusKm={travelTargetRadius ? travelTargetRadius / KM_TO_UNIT : undefined}
         targetId={selectedPlanet?.bodyId}
       />
-      <OrbitalReadout />
+      <ScaleReadout />
       {children}
     </Canvas>
   );

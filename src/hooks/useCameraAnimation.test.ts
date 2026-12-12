@@ -9,7 +9,6 @@ import { resolveGeneralTargetFrame } from '@/lib/simulation/frameResolvers';
 import { FRAME_PRIORITIES } from '@/lib/framePriorities';
 import { getBodyCameraFraming } from '@/lib/cameraConfig';
 import { getMoonOrbitScale } from '@/lib/scales';
-import { useExperienceStore } from '@/store/experienceStore';
 
 vi.mock('@react-three/fiber', () => ({ useThree: vi.fn(), useFrame: vi.fn() }));
 vi.mock('@/store/solarStore', () => ({ useSolarStore: { getState: vi.fn() } }));
@@ -21,20 +20,19 @@ describe('camera-relative navigation', () => {
   let state: SolarState;
   let controls: { target: THREE.Vector3; update: ReturnType<typeof vi.fn> };
   let nowMs: number;
-  const frame = (width = 1000, height = 1000) => {
+  const frame = () => {
     const callback = vi.mocked(useFrame).mock.calls.at(-1)![0];
-    callback({ size: { width, height } } as never, 1 / 60);
+    callback({} as never, 1 / 60);
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useExperienceStore.setState(useExperienceStore.getInitialState(), true);
     nowMs = 1000;
     vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
     camera = new THREE.PerspectiveCamera(45, 1, 0.00001, 50000);
     camera.position.set(0, 200, 500);
     controls = { target: new THREE.Vector3(1, 1, 1), update: vi.fn() };
-    vi.mocked(useThree).mockReturnValue({ camera, controls, get: () => ({ size: { width: 1000, height: 1000 } }) } as never);
+    vi.mocked(useThree).mockReturnValue({ camera, controls } as never);
     state = {
       renderOrigin: { x: 0, y: 0, z: 0 },
       cameraNavMode: 'idle', followTargetId: null, viewMode: 'realistic', cameraFocusBodyId: '10',
@@ -54,106 +52,7 @@ describe('camera-relative navigation', () => {
     vi.mocked(useSolarStore.getState).mockReturnValue(state);
     vi.mocked(resolveGeneralTargetFrame).mockImplementation(() => false);
   });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it('frames the real planet off-axis in Cinema and follows a portrait viewport change', () => {
-    const orbit = new OrbitControls(camera);
-    vi.mocked(useThree).mockReturnValue({ camera, controls: orbit, get: () => ({ size: { width: 1000, height: 1000 } }) } as never);
-    const { result } = renderHook(() => useCameraAnimation());
-    result.current.focusOn({ x: 149600000, y: 0, z: 0 }, undefined, '399');
-    nowMs += state.travelDurationMs;
-    frame(); orbit.update(); camera.updateMatrixWorld();
-    const center = new THREE.Vector3().project(camera);
-    expect(center.x).toBeCloseTo(0.2);
-    expect(center.y).toBeCloseTo(0.04);
-    expect(camera.position.x).toBeLessThan(0);
-    const desktopDistance = camera.position.length();
-    camera.aspect = 390 / 844;
-    camera.updateProjectionMatrix();
-    frame(390, 844); nowMs += 500; frame(390, 844);
-    orbit.update(); camera.updateMatrixWorld();
-    const portrait = new THREE.Vector3().project(camera);
-    expect(portrait.x).toBeCloseTo(0);
-    expect(portrait.y).toBeCloseTo(0.18);
-    expect(camera.position.length()).toBeGreaterThan(desktopDistance);
-    expect(orbit.target.length()).toBe(0);
-  });
-
-  it('flies smoothly, yields to manual input and allows a reset without changing the simulation', () => {
-    const orbit = new OrbitControls(camera);
-    vi.mocked(useThree).mockReturnValue({ camera, controls: orbit } as never);
-    const { result } = renderHook(() => useCameraAnimation());
-    result.current.focusOn({ x: 149600000, y: 0, z: 0 }, undefined, '399');
-    nowMs += state.travelDurationMs; frame();
-    const initial = camera.position.length();
-    useExperienceStore.getState().setMode('flight');
-    frame(); nowMs += 500; frame();
-    const midpoint = camera.position.length();
-    expect(midpoint).toBeLessThan(initial);
-    nowMs += 500; frame();
-    const final = camera.position.clone();
-    expect(final.length()).toBeLessThan(midpoint);
-    expect(final.length()).toBeGreaterThan(getBodyCameraFraming('399', 'realistic')!.minDistance);
-    frame();
-    expect(camera.position.distanceTo(final)).toBeGreaterThan(0);
-    orbit.dispatchEvent({ type: 'start', target: orbit });
-    const manual = camera.position.clone();
-    frame();
-    expect(camera.position).toEqual(manual);
-    useExperienceStore.getState().zoomBy(1.1);
-    frame(); nowMs += 300; frame();
-    expect(camera.position.length()).toBeCloseTo(manual.length() / 1.1, 8);
-    useExperienceStore.getState().resetView();
-    frame(); nowMs += 1000; frame();
-    expect(camera.position.distanceTo(final)).toBeCloseTo(0, 8);
-    expect(state.startOriginTravel).toHaveBeenCalledOnce();
-    expect(state.viewMode).toBe('realistic');
-    expect(state.followTargetId).toBe('399');
-  });
-
-  it('respects reduced motion for travel, flight drift and returning to the overview', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    const { result } = renderHook(() => useCameraAnimation());
-    useExperienceStore.getState().setMode('flight');
-    result.current.focusOn({ x: 149600000, y: 0, z: 0 }, undefined, '399');
-    frame();
-    expect(state.cameraNavMode).toBe('follow');
-    const location = camera.position.clone();
-    nowMs += 4000; frame();
-    expect(camera.position).toEqual(location);
-    result.current.stopTracking();
-    state.cameraFocusBodyId = '10';
-    state.renderOrigin = { x: 0, y: 0, z: 0 };
-    useExperienceStore.getState().resetView();
-    frame();
-    expect(camera.view?.enabled).toBe(false);
-    expect(camera.position.distanceTo(new THREE.Vector3(0, 200, 500))).toBeCloseTo(0);
-  });
-
-  it('pulls out of a close-up before approaching another planet and restores a safe overview', () => {
-    const { result } = renderHook(() => useCameraAnimation());
-    result.current.focusOn({ x: 149600000, y: 0, z: 0 }, undefined, '399');
-    nowMs += state.travelDurationMs; frame();
-    result.current.focusOn({ x: 249600000, y: 0, z: 0 }, undefined, '499');
-    const start = nowMs;
-    nowMs = start + state.travelDurationMs * 0.28; frame();
-    expect(camera.position.length()).toBeGreaterThan(100);
-    nowMs = start + state.travelDurationMs; frame();
-    expect(camera.position.length()).toBeCloseTo(getBodyCameraFraming('499', 'realistic')!.distance, 8);
-    expect(state.followTargetId).toBe('499');
-    result.current.stopTracking();
-    state.cameraFocusBodyId = '10';
-    state.viewMode = 'didactic';
-    state.renderOrigin = { x: 0, y: 0, z: 0 };
-    useExperienceStore.getState().resetView();
-    frame();
-    expect(camera.position.length()).toBeGreaterThan(300);
-    nowMs += 1000; frame();
-    expect(camera.position.distanceTo(new THREE.Vector3(0, 200, 500))).toBeCloseTo(0);
-  });
+  afterEach(() => vi.restoreAllMocks());
 
   it('starts a smooth zoom instead of teleporting the camera to the close-up', () => {
     const { result } = renderHook(() => useCameraAnimation());

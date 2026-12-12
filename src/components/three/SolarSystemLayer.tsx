@@ -29,6 +29,7 @@ interface SolarSystemLayerProps {
 export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
   const { tier } = useQualityTier();
   const hudVisible = useExperienceStore(state => state.hudVisible);
+  const orbits = useExperienceStore(state => state.orbitsVisible);
   const focused = useSolarStore(state => state.cameraFocusBodyId);
   const overview = !focused || focused === SUN_BODY_ID;
 
@@ -87,7 +88,7 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
     <>
       <Sun viewMode={viewMode} absolutePositionKm={sunAbsolutePositionKm} />
 
-      {hudVisible && overview && planetsToRender.map((planet) => {
+      {hudVisible && orbits && planetsToRender.map((planet) => {
         if (!planet) return null;
         return (
           <PlanetTrajectoryGroup

@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree, useLoader } from "@react-three/fiber";
-import { Text, Billboard } from "@react-three/drei";
 import type { Mesh } from "three";
 import * as THREE from "three";
 import "../../app/globals.css";
@@ -44,10 +43,7 @@ interface CelestialBodyProps {
 // --- Constants ---
 
 const DEFAULT_ROTATION_SPEED = 0.002;
-const LABEL_COLOR = "#a3cffe";
-const MIN_FONT_SIZE = 2;
-const MAX_FONT_SIZE = 100;
-const THROTTLE_FRAMES = 10;
+
 
 import { SPHERE_HIGH, SPHERE_MID, SPHERE_LOW, HITBOX_SPHERE } from '@/lib/geometryPool';
 
@@ -58,11 +54,10 @@ import { SingletonKTX2Loader, getSharedKTX2Loader } from "@/lib/SingletonKTX2Loa
 
 import { markEssentialTextureReady } from '@/lib/textureReadiness';
 import { useQualityTier } from '@/contexts/QualityTierContext';
-import type { TextureTier } from '@/lib/textureConfig';
+import { getPlanetConfig, type TextureTier } from '@/lib/textureConfig';
 import { useTexturePromotion } from '@/hooks/useTexturePromotion';
 
 export function CelestialBody({
-  englishName,
   bodyId,
   position: initialPosition,
   sunPositionKm,
@@ -83,9 +78,7 @@ export function CelestialBody({
   const gl = useThree((state) => state.gl);
   const { tier } = useQualityTier();
   const focused = useSolarStore(state => state.cameraFocusBodyId === bodyId);
-  const showLabels = useSolarStore(state => !state.cameraFocusBodyId || state.cameraFocusBodyId === '10');
   const hudVisible = useExperienceStore(state => state.hudVisible);
-  const grid = useExperienceStore(state => state.mode === 'atlas' && state.gridVisible && state.hudVisible);
   const sunlight = useMemo(() => new THREE.Vector3(1, 0, 0), []);
 
   // KTX2 VRAM Optimized Loader
@@ -96,14 +89,13 @@ export function CelestialBody({
   const promotedTexture = useTexturePromotion(meshRef, textureUrl, tier as TextureTier);
 
 
-  const labelRef = useRef<THREE.Object3D | null>(null);
+  const marker = useRef<THREE.Mesh>(null);
+  const hitbox = useRef<THREE.Mesh>(null);
   const [isHovered, setIsHovered] = useState(false);
-  const { camera } = useThree();
+  const { camera, size } = useThree();
 
-  const tempVec = useRef(new THREE.Vector3());
   const absPositionKmRef = useRef(new THREE.Vector3());
   const lookupCacheRef = useRef(createTemporalLookupCache());
-  const frameCountRef = useRef(0);
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const setHoveredPlanetId = useSolarStore(state => state.setHoveredPlanetId);
@@ -197,38 +189,18 @@ export function CelestialBody({
       }
     }
 
-    // 3. Throttled calculations for UI/Labels
-    frameCountRef.current++;
-
-    // Calculate squared distance (no sqrt, faster) for adaptive throttling
-    const currentPos = groupRef.current?.position || tempVec.current.set(initialPosition[0], initialPosition[1], initialPosition[2]);
-    const distanceSq = camera.position.distanceToSquared(currentPos);
-
-    // Adaptive throttling: planets further away update labels/markers less frequently
-    const throttleInterval = frameCountRef.current < 100
-      ? THROTTLE_FRAMES
-      : Math.min(30, THROTTLE_FRAMES + Math.floor(distanceSq / 40000));
-
-    if (frameCountRef.current % throttleInterval !== 0) return;
-
-    // Real distance needed for label size and marker opacity (calculated only when throttled)
-    const distance = Math.sqrt(distanceSq);
-
-    // --- Adaptive Label Font Size (via scale to avoid re-renders) ---
-    if (labelRef.current) {
-      let newFontSize: number;
-      if (distance < 100) {
-        newFontSize = 0.5 + (distance / 100) * 1;
-      } else if (distance < 6000) {
-        newFontSize = 1.5 + ((distance - 100) / 700) * 6.5;
-      } else {
-        newFontSize = 8 + Math.min(192, ((distance - 6000) / 4200) * 192);
+    // Keep the true position and radius. Add a small locator for distant
+    // planets in didactic scale only and a wider, invisible picking area.
+    if (groupRef.current && camera instanceof THREE.PerspectiveCamera && size.height) {
+      const distance = camera.position.distanceTo(groupRef.current.position);
+      const unitsPerPixel = distance * 2 / (camera.projectionMatrix.elements[5] * size.height);
+      if (marker.current) {
+        marker.current.visible = radius < unitsPerPixel * 3;
+        marker.current.scale.setScalar(unitsPerPixel * (isHovered ? 5 : 3));
       }
-      newFontSize = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, newFontSize));
-      
-      // Fixed base fontSize is 10, so we use scale to reach newFontSize
-      const s = newFontSize / 10;
-      labelRef.current.scale.set(s, s, s);
+      if (hitbox.current) {
+        hitbox.current.scale.setScalar(Math.max(radius * 1.2, unitsPerPixel * 8));
+      }
     }
   }, FRAME_PRIORITIES.BODIES);
 
@@ -268,12 +240,6 @@ export function CelestialBody({
   const ringInnerRadius = radius * 1.15;
   const ringOuterRadius = radius * 1.25;
 
-  // Label color changes on hover
-  const labelColor = isHovered ? "#ffffff" : LABEL_COLOR;
-  // Label position: above planet when hovered, below otherwise
-  const labelYPosition = isHovered ? radius * 1.5 : -radius * 1.5;
-  const labelAnchorY = isHovered ? "bottom" : "top";
-
   return (
     <group name={bodyId} ref={groupRef}>
       {/* Invisible hitbox for interaction - always large enough to click */}
@@ -282,6 +248,7 @@ export function CelestialBody({
         onDoubleClick={handleDoubleClick}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
+        ref={hitbox}
         renderOrder={-1}
         userData={bodySelectionData(bodyId, 'hitbox')}
         geometry={HITBOX_SPHERE}
@@ -312,7 +279,6 @@ export function CelestialBody({
             sunlight={sunlight}
             axialTilt={axialTilt}
             detailed={focused}
-            grid={focused && grid}
             tier={tier}
           />
         </mesh>
@@ -334,24 +300,11 @@ export function CelestialBody({
       )}
 
 
-      {/* 3D Text Label - white and above planet on hover */}
-      {showLabels && hudVisible && <Billboard follow lockX={false} lockY={false} lockZ={false}>
-        <Text
-          ref={labelRef}
-          userData={bodySelectionData(bodyId, 'label')}
-          position={[0, labelYPosition, 0]}
-          fontSize={10}
-          color={labelColor}
-          anchorX="center"
-          anchorY={labelAnchorY as "top" | "bottom"}
-          outlineWidth={0.4}
-          outlineColor="#000000"
-          onClick={handleClick}
-          onDoubleClick={handleDoubleClick}
-        >
-          {englishName.toUpperCase()}
-        </Text>
-      </Billboard>}
+      {hudVisible && viewMode === 'didactic' && (
+        <mesh ref={marker} visible={false} geometry={HITBOX_SPHERE} dispose={null}>
+          <meshBasicMaterial color={isHovered ? '#ffffff' : getPlanetConfig(bodyId)?.fallbackColor} toneMapped={false} />
+        </mesh>
+      )}
       {children}
     </group>
   );

@@ -6,15 +6,15 @@
 
 "use client";
 
-import { useRef, useEffect, useCallback, useMemo } from "react";
+import { useRef, useEffect, useCallback } from "react";
+import { useExperienceStore } from '@/store/experienceStore';
 import { useThree, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useSolarStore } from "@/store/solarStore";
 import { getMoonOrbitScale, KM_TO_UNIT, type ViewMode } from "@/lib/scales";
 import { getPlanetConfig, PLANET_MOONS } from "@/lib/textureConfig";
 import { isRenderOriginNearTarget } from "@/lib/renderFrame";
-import { CAMERA_CONFIG, getBodyCameraFraming } from "@/lib/cameraConfig";
-import { CameraMotion, reducedMotion, smootherstep } from "@/lib/cameraMotion";
+import { CAMERA_CONFIG, getBodyCameraFraming, overviewPosition } from "@/lib/cameraConfig";
 import { FRAME_PRIORITIES } from "@/lib/framePriorities";
 import { createTemporalLookupCache, type TemporalLookupCache } from "@/lib/temporalLookup";
 import { clockRuntime } from "@/lib/time/clockRuntime";
@@ -34,6 +34,9 @@ interface UseCameraAnimationReturn {
   /** Reset camera to default position */
   resetCamera: () => void;
 }
+
+// --- Smooth Easing ---
+const smootherstep = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
 interface OrbitControlsLike {
   target: THREE.Vector3;
@@ -79,10 +82,8 @@ function runTravelStep(
   const now = performance.now();
 
   const elapsed = now - travelStartMs;
-  const t = travelDurationMs > 0 ? THREE.MathUtils.clamp(elapsed / travelDurationMs, 0, 1) : 1;
-  // Reach the moving pivot early so the last part of the zoom reveals
-  // the planet instead of rushing past an interplanetary offset at arrival.
-  const progress = smootherstep(Math.min(1, t * 1.8));
+  let t = travelDurationMs > 0 ? THREE.MathUtils.clamp(elapsed / travelDurationMs, 0, 1) : 1;
+  t = smootherstep(t);
 
   v1.set(originStartKm.x, originStartKm.y, originStartKm.z);
   v2.set(originTargetKm.x, originTargetKm.y, originTargetKm.z);
@@ -93,7 +94,7 @@ function runTravelStep(
       v2.set(originTargetKm.x, originTargetKm.y, originTargetKm.z);
     }
   }
-  v3.lerpVectors(v1, v2, progress);
+  v3.lerpVectors(v1, v2, t);
 
   if (!isRenderOriginNearTarget(solarStore.renderOrigin, v3, 0.000001)) {
     solarStore.setRenderOrigin({ x: v3.x, y: v3.y, z: v3.z }, 'custom');
@@ -144,8 +145,8 @@ function enforceControlsTarget(controls: unknown, target: THREE.Vector3) {
 }
 
 export function useCameraAnimation(): UseCameraAnimationReturn {
-  const { camera, controls, get } = useThree();
-  const motion = useMemo(() => new CameraMotion(), []);
+  const { camera, controls } = useThree();
+  const commands = useRef(useExperienceStore.getState());
 
   const pool = useRef({
     v1: new THREE.Vector3(),
@@ -159,16 +160,18 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
   });
   const followLookupCacheRef = useRef(createTemporalLookupCache());
   const followParentLookupCacheRef = useRef(createTemporalLookupCache());
+  const zoomRef = useRef<{ start: number; from: number; to: number; duration: number } | null>(null);
   const focusScaleRef = useRef<{ bodyId: string; mode: string; radius: number } | null>(null);
 
   useEffect(() => {
     const ctrl = controls as unknown as OrbitControlsLike | null;
-    ctrl?.addEventListener?.('start', motion.interrupt);
-    return () => ctrl?.removeEventListener?.('start', motion.interrupt);
-  }, [controls, motion]);
+    const cancelAutomaticZoom = () => { zoomRef.current = null; };
+    ctrl?.addEventListener?.('start', cancelAutomaticZoom);
+    return () => ctrl?.removeEventListener?.('start', cancelAutomaticZoom);
+  }, [controls]);
 
   // Animation frame loop
-  useFrame(({ size }, delta) => {
+  useFrame(() => {
     let solarStore = useSolarStore.getState();
     const { v1, v2, v3, absPos, parentPos, focusCenter, preRebaseFocusCenter, orbitTarget } = pool.current;
     focusCenter.set(0, 0, 0);
@@ -199,7 +202,7 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
       if (resolveNavigationTarget(focusBodyId, previousMode, absPos, parentPos, followLookupCacheRef.current, followParentLookupCacheRef.current)) {
         v1.set(solarStore.renderOrigin.x, solarStore.renderOrigin.y, solarStore.renderOrigin.z);
         focusCenter.copy(absPos).sub(v1).multiplyScalar(KM_TO_UNIT);
-        if (absPos.distanceTo(v1) * KM_TO_UNIT > previousFraming.systemDistance) {
+        if (absPos.distanceTo(v1) * KM_TO_UNIT > previousFraming.distance) {
           solarStore.setCameraFocusBody(null);
           focusBodyId = null;
           framing = null;
@@ -224,7 +227,10 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
         // Transform the stopped orbit pivot as well so OrbitControls preserves
         // the viewing direction. Keep this pivot fixed until navigation resumes.
         orbitTarget.sub(previousFocusCenter).multiplyScalar(ratio).add(focusCenter);
-        motion.rescale(ratio);
+        if (zoomRef.current) {
+          zoomRef.current.from *= ratio;
+          zoomRef.current.to *= ratio;
+        }
       }
       focusScaleRef.current = { bodyId: focusBodyId, mode: solarStore.viewMode, radius: framing.radius };
     } else {
@@ -232,11 +238,31 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
       orbitTarget.set(0, 0, 0);
     }
 
-    if (camera instanceof THREE.PerspectiveCamera) {
-      const traveling = cameraNavMode === 'travel';
-      motion.update(camera, size?.width, size?.height, delta, followTargetId,
-        traveling ? solarStore.originTargetKm : solarStore.renderOrigin, framing,
-        traveling ? solarStore.travelStartMs + solarStore.travelDurationMs : 0);
+    const command = useExperienceStore.getState();
+    const reset = command.resetVersion !== commands.current.resetVersion;
+    if (reset && camera instanceof THREE.PerspectiveCamera) {
+      zoomRef.current = null;
+      camera.position.set(...overviewPosition(camera.aspect, camera.fov));
+      orbitTarget.set(0, 0, 0);
+      camera.lookAt(orbitTarget);
+    } else if (command.zoomVersion !== commands.current.zoomVersion) {
+      const distance = Math.max(camera.position.distanceTo(orbitTarget), CAMERA_CONFIG.MIN_FOCUS_OFFSET);
+      const next = (zoomRef.current?.to ?? distance) / command.zoomFactor;
+      zoomRef.current = {
+        start: performance.now(), from: distance, duration: 230,
+        to: THREE.MathUtils.clamp(next, framing?.minDistance ?? CAMERA_CONFIG.MIN_FOCUS_OFFSET, CAMERA_CONFIG.MAX_DISTANCE),
+      };
+    }
+    commands.current = command;
+    const zoom = zoomRef.current;
+    if (zoom) {
+      const progress = THREE.MathUtils.clamp((performance.now() - zoom.start) / zoom.duration, 0, 1);
+      // Logarithmic interpolation avoids spending the entire journey far away
+      // when traveling between million-kilometre and moon-surface scales.
+      const distance = Math.exp(THREE.MathUtils.lerp(Math.log(zoom.from), Math.log(zoom.to), smootherstep(progress)));
+      if (camera.position.lengthSq() === 0) camera.position.set(0, 0, distance);
+      else camera.position.setLength(distance);
+      if (progress === 1) zoomRef.current = null;
     }
     if (framing) {
       // A stopped origin can remain close to a moving planet without coinciding
@@ -270,36 +296,28 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
       Math.pow(targetPositionKm.z - currentOrigin.z, 2)
     );
 
-    const durationMs = reducedMotion() ? 0 : Math.max(1000, Math.min(3400, Math.log10(distanceKm + 1) * 500));
+    const durationMs = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : Math.max(1000, Math.min(4000, Math.log10(distanceKm + 1) * 1000));
     const nowMs = performance.now();
     solarStore.startOriginTravel(targetPositionKm, durationMs, nowMs, targetId ?? null);
 
     const framing = targetId ? getBodyCameraFraming(targetId, solarStore.viewMode, camera.near) : null;
-    const fallback = radiusKm
+    const framingDistance = framing?.distance ?? (radiusKm
       ? Math.max(CAMERA_CONFIG.MIN_FOCUS_OFFSET, radiusKm * KM_TO_UNIT * CAMERA_CONFIG.FOCUS_RADIUS_MULTIPLIER)
-      : undefined;
-    if (camera instanceof THREE.PerspectiveCamera) {
-      const size = get?.().size;
-      motion.focus(camera, size?.width, size?.height, targetId, targetPositionKm, framing, nowMs,
-        durationMs, fallback, distanceKm * KM_TO_UNIT);
+      : null);
+    if (framingDistance) {
+      zoomRef.current = { start: nowMs, from: Math.max(camera.position.length(), CAMERA_CONFIG.MIN_FOCUS_OFFSET), to: framingDistance, duration: durationMs };
       focusScaleRef.current = framing && targetId ? { bodyId: targetId, mode: solarStore.viewMode, radius: framing.radius } : null;
     }
-  }, [camera, get, motion]);
+  }, [camera]);
 
   const stopTracking = useCallback(() => {
-    motion.interrupt();
+    zoomRef.current = null;
     useSolarStore.getState().stopOriginNavigation();
-  }, [motion]);
+  }, []);
 
   const resetCamera = () => {
-    const now = performance.now();
-    const duration = reducedMotion() ? 0 : 2000;
-    const origin = { x: 0, y: 0, z: 0 };
-    useSolarStore.getState().startOriginTravel(origin, duration, now);
-    if (camera instanceof THREE.PerspectiveCamera) {
-      const { width, height } = get?.().size ?? {};
-      motion.focus(camera, width, height, undefined, origin, null, now, duration);
-    }
+    zoomRef.current = null;
+    useSolarStore.getState().startOriginTravel({ x: 0, y: 0, z: 0 }, 2000, performance.now());
   };
 
   return {

@@ -1,6 +1,5 @@
-import { getRadius, type ViewMode } from './scales';
+import { AU_TO_UNIT, getRadius, type ViewMode } from './scales';
 import { getPlanetConfig, PLANET_MOONS } from './textureConfig';
-import type { ExperienceMode } from '@/store/experienceStore';
 
 export const CAMERA_CONFIG = {
   // --- Framing ---
@@ -9,30 +8,6 @@ export const CAMERA_CONFIG = {
   FOCUS_RADIUS_MULTIPLIER: 3.5,   // Framing distance relative to object radius
   MAX_DISTANCE: 50000,
 };
-
-/** Fractional offsets of the projected body centre from the middle of the canvas. */
-export function getCameraComposition(mode: ExperienceMode, portrait: boolean) {
-  if (mode === 'flight') return portrait
-    ? { x: 0.21, y: 0.32, diameter: 1.3 }
-    : { x: 0.32, y: 0.57, diameter: 1.8 };
-  return portrait
-    ? { x: 0, y: -0.09, diameter: 0.43 }
-    : { x: 0.1, y: -0.02, diameter: 0.67 };
-}
-
-/** Solve the apparent diameter of a sphere using its tangent cone, not a
- * flat disc. At orbital distances the flat approximation clips the horizon. */
-export function getCameraDistance(
-  bodyId: string, radius: number, minDistance: number,
-  mode: ExperienceMode, aspect: number, fov: number, portrait: boolean,
-) {
-  const { diameter } = getCameraComposition(mode, portrait);
-  const width = portrait ? 0.82 : 0.66;
-  const ringSpan = bodyId === '699' ? 2.45 : 1;
-  const coverage = mode === 'flight' ? diameter : Math.min(diameter, width * aspect / ringSpan);
-  const cone = Math.atan(coverage * Math.tan(fov * Math.PI / 360));
-  return Math.max(minDistance, radius / Math.sin(cone));
-}
 
 /** Radius and framing are always expressed in current visual render units. */
 export function getBodyCameraFraming(bodyId: string, viewMode: ViewMode, near = 0.00001) {
@@ -44,8 +19,23 @@ export function getBodyCameraFraming(bodyId: string, viewMode: ViewMode, near = 
   return {
     radius,
     minDistance,
-    distance: getCameraDistance(bodyId, radius, minDistance, 'cinema', 1, 45, false),
-    // A stopped origin can drift well beyond the portrait framing distance.
-    systemDistance: Math.max(minDistance, radius * systemMultiplier * CAMERA_CONFIG.FOCUS_RADIUS_MULTIPLIER),
+    distance: Math.max(minDistance, radius * systemMultiplier * CAMERA_CONFIG.FOCUS_RADIUS_MULTIPLIER),
   };
+}
+
+// Fit the projected outer orbit between the screen edges and the time bar.
+export function overviewPosition(aspect: number, fov: number, outerRadius?: number) {
+  const edge = getPlanetConfig('899')!;
+  const radius = outerRadius ?? edge.meanDistanceAU * (1 + edge.eccentricity) * AU_TO_UNIT;
+  const tangent = Math.tan(fov * Math.PI / 360);
+  const elevation = Math.atan(Math.min(1.9, 0.92 / aspect));
+  const y = Math.sin(elevation), z = Math.cos(elevation);
+  const distance = Math.min(CAMERA_CONFIG.MAX_DISTANCE, radius * Math.max(
+    Math.hypot(1 / (0.84 * aspect * tangent), z),
+    z + y / (0.71 * tangent)
+  ));
+  // Keep the starting line of sight off the ring plane when travelling
+  // without changing the user's viewing direction.
+  const azimuth = -Math.PI / 3;
+  return [Math.sin(azimuth) * z * distance, y * distance, Math.cos(azimuth) * z * distance] as const;
 }

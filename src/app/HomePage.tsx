@@ -102,7 +102,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
   const showLoadingScreen = loadingProgress.stage !== 'ready' && !showErrorOverlay;
   const showSceneControls = !showLoadingScreen && !showErrorOverlay;
 
-  useExperienceNavigation(ephemerisData, showSceneControls, source === 'FALLBACK_DATASET');
+  useExperienceNavigation(showSceneControls);
 
   return (
     <>
@@ -151,7 +151,6 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
 
       {showSceneControls && (
         <HUD
-          ephemerisData={ephemerisData}
           isFallback={isFallback}
         />
       )}

@@ -59,7 +59,7 @@ export const ringFragment = /* glsl */ `
     float alongRay = max(0.0, -dot(vRadial, sunlight));
     float closestRadius = length(vRadial + alongRay * sunlight);
     float visibility = smoothstep(0.987, 1.013, closestRadius);
-    gl_FragColor = vec4(texel.rgb * mix(0.035, 1.6, visibility), pow(texel.a, 0.76));
+    gl_FragColor = vec4(texel.rgb * mix(0.16, 1.6, visibility), pow(texel.a, 0.76));
     ${output}
   }
 `;
@@ -75,7 +75,6 @@ export const surfaceFragment = /* glsl */ `
   uniform bool hasClouds;
   uniform bool hasNight;
   uniform float cloudDrift;
-  uniform bool showGrid;
   uniform vec3 pole;
 
   float ringVisibility(vec3 n) {
@@ -84,15 +83,6 @@ export const surfaceFragment = /* glsl */ `
     float t = -dot(pole, n) / slope;
     if (t <= 0.0) return 1.0;
     return 1.0 - 0.92 * sampleRing(length(n + t * sunlight)).a;
-  }
-
-  float graticule() {
-    vec2 cells = vUv * vec2(24.0, 12.0);
-    vec2 derivative = max(fwidth(cells), vec2(0.00001));
-    vec2 distancePx = abs(fract(cells + 0.5) - 0.5) / derivative;
-    vec2 lines = (1.0 - smoothstep(0.15, 1.2, distancePx))
-      * (1.0 - smoothstep(0.15, 0.5, derivative));
-    return max(lines.x, lines.y);
   }
 
   void main() {
@@ -121,7 +111,6 @@ export const surfaceFragment = /* glsl */ `
     if (isSaturn) direct *= ringVisibility(n);
     vec3 color = surface * (0.018 + 1.22 * direct) + emission;
     color += haze * pow(max(0.0, 1.0 - facing), 3.0) * (0.025 + 0.88 * day);
-    if (showGrid) color = mix(color, vec3(0.95, 0.91, 0.80), graticule() * 0.17);
     gl_FragColor = vec4(color, 1.0);
     ${output}
   }

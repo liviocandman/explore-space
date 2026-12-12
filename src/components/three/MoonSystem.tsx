@@ -4,7 +4,6 @@
 
 import { useRef, useState, Suspense, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Billboard, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { MoonSurfaceMaterial } from './MoonSurfaceMaterial';
 import { bodySelectionData } from '@/lib/bodyPresentation';
@@ -136,8 +135,7 @@ function MoonMesh({
   const parentLookupCacheRef = useRef(createTemporalLookupCache());
   const [isHovered, setIsHovered] = useState(false);
   const focused = useSolarStore(state => state.cameraFocusBodyId === bodyId);
-  const atlas = useExperienceStore(state => state.mode === 'atlas');
-  const showLabel = useExperienceStore(state => state.hudVisible && state.mode !== 'flight') && !focused && (atlas || isHovered);
+  const hudVisible = useExperienceStore(state => state.hudVisible);
   const absPositionKmRef = useRef(new THREE.Vector3());
   const localPositionKmRef = useRef(new THREE.Vector3());
 
@@ -225,10 +223,12 @@ function MoonMesh({
     onDoubleClick: handleDoubleClick,
     onPointerEnter: () => {
       setIsHovered(true);
+      useSolarStore.getState().setHoveredPlanetId(bodyId);
       document.body.style.cursor = 'pointer';
     },
     onPointerLeave: () => {
       setIsHovered(false);
+      useSolarStore.getState().setHoveredPlanetId(null);
       document.body.style.cursor = 'auto';
     },
   };
@@ -236,11 +236,7 @@ function MoonMesh({
   const isDataLoading = masterSegments.length === 0;
   const currentRadius = isDataLoading ? 0 : radius;
 
-  const fontSize = viewMode === 'didactic' ? radius * 0.8 : radius * 12;
   const hitboxRadius = viewMode === 'realistic' ? Math.max(radius * 40, 0.1) : radius * 1.5;
-  const labelY = isHovered ? radius * 1.8 : -radius * 1.8;
-  const labelColor = isHovered ? '#ffffff' : '#8ab4d8';
-  const labelAnchorY = isHovered ? 'bottom' : 'top';
 
   return (
     <group name={bodyId} ref={groupRef} visible={!isDataLoading}>
@@ -259,7 +255,7 @@ function MoonMesh({
         />
       </mesh>
 
-      {atlas && showLabel && isHovered && !isDataLoading && (
+      {hudVisible && !focused && isHovered && !isDataLoading && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <ringGeometry args={[radius * 1.15, radius * 1.3, 32]} />
           <meshBasicMaterial
@@ -271,23 +267,7 @@ function MoonMesh({
         </mesh>
       )}
 
-      {showLabel && !isDataLoading && (
-        <Billboard follow lockX={false} lockY={false} lockZ={false}>
-          <Text
-            {...events}
-            userData={bodySelectionData(bodyId, 'label')}
-            position={[0, labelY, 0]}
-            fontSize={fontSize}
-            color={labelColor}
-            anchorX="center"
-            anchorY={labelAnchorY as 'top' | 'bottom'}
-            outlineWidth={radius * 0.03}
-            outlineColor="#000000"
-          >
-            {name.toUpperCase()}
-          </Text>
-        </Billboard>
-      )}
+
     </group>
   );
 }
@@ -306,7 +286,7 @@ export function MoonSystem({
 }: MoonSystemProps) {
   const moonIds = PLANET_MOONS[parentId] ?? [];
   const hasMoons = moonIds.length > 0;
-  const showOrbits = useExperienceStore(state => state.mode === 'atlas' && state.hudVisible && state.orbitsVisible);
+  const showOrbits = useExperienceStore(state => state.hudVisible && state.orbitsVisible);
 
   const parentConfig = getPlanetConfig(parentId);
 
@@ -376,7 +356,7 @@ function MoonOrbitLine({ moonId, parentId, parentClass, viewMode }: { moonId: st
         points={finalPoints}
         color="#88aaff"
         fadeMode="ring"
-        opacity={0.4}
+        opacity={0.105}
       />
     );
   }
@@ -399,7 +379,7 @@ function MoonOrbitLine({ moonId, parentId, parentClass, viewMode }: { moonId: st
       points={fallbackPoints}
       color="#88aaff"
       fadeMode="ring"
-      opacity={0.28}
+      opacity={0.09}
     />
   );
 }

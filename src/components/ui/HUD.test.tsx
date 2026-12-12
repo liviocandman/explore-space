@@ -93,18 +93,15 @@ describe('HUD', () => {
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
   });
 
-  it('can hide and restore all controls without changing perspective', () => {
+  it('toggles orbit guides and hides the HUD without switching perspectives', () => {
     render(<HUD />);
-    fireEvent.click(screen.getByRole('button', { name: 'Atlas' }));
-    expect(document.getElementById('atlas-coordinates')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Grade' }));
-    expect(useExperienceStore.getState().gridVisible).toBe(false);
+    expect(screen.queryByRole('button', { name: /Cinema|Atlas|Voo|Próximo planeta/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Órbitas' }));
+    expect(useExperienceStore.getState().orbitsVisible).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Ocultar interface' }));
-    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Órbitas' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Mostrar interface' }));
-    expect(screen.getByRole('button', { name: 'Atlas' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Voo' }));
-    expect(document.getElementById('flight-altitude')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Órbitas' })).toHaveAttribute('aria-pressed', 'false');
     expect(solarState.toggleViewMode).not.toHaveBeenCalled();
   });
 
@@ -169,19 +166,15 @@ describe('HUD', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('focuses planets in orbital order, skipping absent ephemerides', () => {
+  it('only travels after an explicit request from the selection panel', () => {
     const timestamp = '2050-01-02T00:00:00.000Z';
     clockRuntime.setTimeMs(Date.parse(timestamp));
-    const data = ['699', '199', '399'].map((bodyId, i) => {
-      const position = { x: 100_000 * (i + 1), y: 0, z: 0 };
-      return { bodyId, name: bodyId, position, timestamp, trajectory: [{ timestamp, position }] };
-    });
-    render(<HUD ephemerisData={data} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Próximo planeta' }));
-    expect(solarState.setSelectedPlanet).toHaveBeenCalledWith(expect.objectContaining({ bodyId: '699' }));
-    expect(solarState.setTravelTarget).toHaveBeenCalledWith(data[0].position, expect.any(Number));
-    fireEvent.click(screen.getByRole('button', { name: 'Planeta anterior' }));
-    expect(solarState.setSelectedPlanet).toHaveBeenLastCalledWith(expect.objectContaining({ bodyId: '199' }));
+    const position = { x: 100_000, y: 0, z: 0 };
+    solarState.masterTrajectorySegments = { '399': buildTrajectorySegments([{ timestamp, position }], '399') };
+    render(<HUD />);
+    expect(solarState.setTravelTarget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Viajar' }));
+    expect(solarState.setTravelTarget).toHaveBeenCalledWith(position, expect.any(Number));
   });
 
   it('renders the selection after a change and keeps zoom independent', () => {
@@ -198,7 +191,7 @@ describe('HUD', () => {
     window.innerWidth = 390;
     solarState.selectedPlanet = null;
     const { rerender } = render(<HUD />);
-    expect(screen.getByText('Sistema Solar', { selector: 'h1' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).toBeNull();
 
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
     rerender(<HUD />);

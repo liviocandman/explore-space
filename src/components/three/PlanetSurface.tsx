@@ -1,11 +1,10 @@
 'use client';
 
 import { useRef } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import { useQuery } from '@tanstack/react-query';
 import * as THREE from 'three';
-import { loadOptionalKTX2Texture } from '@/lib/SingletonKTX2Loader';
-import { TEXTURE_BASE, type TextureTier } from '@/lib/textureConfig';
+import { type TextureTier } from '@/lib/textureConfig';
 import { clockRuntime } from '@/lib/time/clockRuntime';
 import {
   atmosphereFragment, planetVertex, RING_INNER, RING_OUTER, ringFragment, surfaceFragment,
@@ -26,13 +25,17 @@ const NO_HAZE = new THREE.Color(0x000000);
 // Optional layers must never suspend scene bootstrap or replace the base map.
 const optionalMap = { staleTime: Infinity, gcTime: Infinity, retry: false, throwOnError: false } as const;
 
-function useRingMap(tier: TextureTier, enabled = true) {
-  const gl = useThree(state => state.gl);
-  const url = `${TEXTURE_BASE}/saturn_ring_${tier}.ktx2`;
+function useRingMap(enabled = true) {
+  // The source KTX2 has 125 rows. Avoid block-compression alignment
+  // restrictions by uploading the same map as uncompressed RGBA.
   return useQuery({
     ...optionalMap,
-    queryKey: ['ring-map', url],
-    queryFn: () => loadOptionalKTX2Texture(gl, url),
+    queryKey: ['saturn-ring'],
+    queryFn: async () => {
+      const map = await new THREE.TextureLoader().loadAsync('/experience/saturn-ring.png');
+      map.colorSpace = THREE.SRGBColorSpace;
+      return map;
+    },
     enabled,
   }).data;
 }
@@ -59,13 +62,12 @@ interface SurfaceProps {
   tier: TextureTier;
   map: THREE.Texture;
   detailed: boolean;
-  grid: boolean;
 }
 
-export function PlanetSurface({ bodyId, sunlight, axialTilt, tier, map, detailed, grid }: SurfaceProps) {
+export function PlanetSurface({ bodyId, sunlight, axialTilt, tier, map, detailed }: SurfaceProps) {
   const isEarth = bodyId === '399';
   const isSaturn = bodyId === '699';
-  const rings = useRingMap(tier, isSaturn);
+  const rings = useRingMap(isSaturn);
   const loadEarthMaps = isEarth && detailed && tier !== 'low';
   const clouds = useEarthMap('clouds', loadEarthMaps);
   const night = useEarthMap('nightmap', loadEarthMaps);
@@ -80,16 +82,15 @@ export function PlanetSurface({ bodyId, sunlight, axialTilt, tier, map, detailed
   return (
     <shaderMaterial
       ref={material}
-      // Replace bindings when a staged texture or the grid becomes available.
+      // Replace bindings when a staged texture becomes available.
       // The compiled program remains shared by all planet materials.
-      key={[map.uuid, rings?.uuid, clouds?.uuid, night?.uuid, grid].join(':')}
+      key={[map.uuid, rings?.uuid, clouds?.uuid, night?.uuid].join(':')}
       vertexShader={planetVertex}
       fragmentShader={surfaceFragment}
       uniforms={{
         albedo: { value: map },
         sunlight: { value: sunlight },
         haze: { value: HAZE[bodyId] ?? NO_HAZE },
-        showGrid: { value: grid },
         pole: { value: new THREE.Vector3(0, Math.cos(tilt), -Math.sin(tilt)) },
         isSaturn: { value: isSaturn },
         rings: { value: rings ?? null },
@@ -111,7 +112,7 @@ interface LayerProps {
 }
 
 export function SaturnRings({ sunlight, radius, tier }: LayerProps & { tier: TextureTier }) {
-  const rings = useRingMap(tier);
+  const rings = useRingMap();
   return (
     <mesh scale={radius} rotation={[-Math.PI / 2, 0, 0]}>
       <ringGeometry args={[RING_INNER, RING_OUTER, tier === 'low' ? 96 : 256]} />

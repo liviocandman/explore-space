@@ -32,8 +32,8 @@ export function PlanetTrajectoryGroup({ bodyId }: PlanetTrajectoryGroupProps) {
         <StaticOrbitLine
           trajectory={fullOrbitData}
           color="#a3cffe"
-          opacity={0.05}
-          lineWidth={0.5}
+          opacity={0.21}
+          lineWidth={1}
         />
       )}
 
