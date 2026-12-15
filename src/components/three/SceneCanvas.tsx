@@ -16,7 +16,7 @@ import { SceneControls } from './SceneControls';
 import { GlobalTimeController } from './GlobalTimeController';
 import { TrajectoryManager } from './TrajectoryManager';
 import { SolarSystemLayer } from './SolarSystemLayer';
-import type { EphemerisData } from '@/lib/types';
+import type { DataSource, EphemerisData } from '@/lib/types';
 import { filterSceneIntersections } from '@/lib/bodyPresentation';
 
 // --- Constants ---
@@ -33,6 +33,8 @@ const CAMERA_CONFIG = {
 interface SceneCanvasProps {
   children?: ReactNode;
   ephemerisData?: EphemerisData[];
+  source?: DataSource | null;
+  isFallback?: boolean;
   controlsUnlocked?: boolean;
   onRendererInitializationError: (error: unknown) => void;
 }
@@ -44,6 +46,8 @@ type RendererFactory = Extract<CanvasProps['gl'], (defaults: never) => Promise<u
 export function SceneCanvas({
   children,
   ephemerisData,
+  source,
+  isFallback,
   controlsUnlocked = false,
   onRendererInitializationError,
 }: SceneCanvasProps) {
@@ -119,7 +123,12 @@ export function SceneCanvas({
         <GlobalTimeController />
         <TrajectoryManager />
         <BodyLocators nodes={nodes}>
-          <SolarSystemLayer ephemerisData={ephemerisData} controlsUnlocked={controlsUnlocked} />
+          <SolarSystemLayer
+            ephemerisData={ephemerisData}
+            source={source}
+            isFallback={isFallback}
+            controlsUnlocked={controlsUnlocked}
+          />
         </BodyLocators>
         <CameraController
           targetPositionKm={travelTarget}

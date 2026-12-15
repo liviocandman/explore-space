@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropsWithChildren } from 'react';
 import fallback from '@/lib/fallback_planets.json';
 import { clockRuntime } from '@/lib/time/clockRuntime';
+import { getExploreStartupSnapshot, resetExploreStartupForTests } from '@/lib/exploreStartup';
 import { useSolarStore } from '@/store/solarStore';
 import { useEphemeris } from './useEphemeris';
 
@@ -36,6 +37,7 @@ function mount(fetcher: ReturnType<typeof vi.fn>) {
 
 afterEach(() => {
   cleanup();
+  resetExploreStartupForTests();
   useSolarStore.setState(initialState);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -65,6 +67,8 @@ describe('Explore cold start', () => {
     await waitFor(() => expect(result.current.source).toBe('SPICE_KERNELS'));
     expect(result.current.data[1].timestamp).toBe(new Date(instant + 5000).toISOString());
     expect(result.current.error).toBeNull();
+    expect(getExploreStartupSnapshot().marks.api_ready).toBeDefined();
+    expect(getExploreStartupSnapshot().marks.server_promoted).toBeUndefined();
     expect(fetcher).toHaveBeenCalledOnce();
   });
 

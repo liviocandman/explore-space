@@ -6,11 +6,13 @@ import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import type { AppError } from '@/components/ui/ErrorOverlay';
 import { SceneCanvas } from './SceneCanvas';
 import { SceneErrorBoundary } from './SceneErrorBoundary';
-import type { EphemerisData } from '@/lib/types';
+import type { DataSource, EphemerisData } from '@/lib/types';
 
 interface SceneManagerProps {
   children?: ReactNode;
   ephemerisData?: EphemerisData[];
+  source?: DataSource | null;
+  isFallback?: boolean;
   showLoadingFallback?: boolean;
   controlsUnlocked?: boolean;
   onRendererInitializationError: (error: unknown) => void;
@@ -20,6 +22,8 @@ interface SceneManagerProps {
 export function SceneManager({
   children,
   ephemerisData,
+  source,
+  isFallback,
   showLoadingFallback = true,
   controlsUnlocked = false,
   onRendererInitializationError,
@@ -32,6 +36,8 @@ export function SceneManager({
           <Suspense fallback={showLoadingFallback ? <LoadingScreen /> : null}>
             <SceneCanvas
               ephemerisData={ephemerisData}
+              source={source}
+              isFallback={isFallback}
               controlsUnlocked={controlsUnlocked}
               onRendererInitializationError={onRendererInitializationError}
             >

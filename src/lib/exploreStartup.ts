@@ -1,3 +1,4 @@
+import { getEssentialTextureIds } from './textureReadiness';
 import type { DataSource } from './types';
 
 export type Stage =
@@ -11,6 +12,8 @@ export type Stage =
 
 export interface ExploreStartupMarkDetail {
   source?: DataSource | null;
+  texturesLoaded?: number;
+  texturesTotal?: number;
 }
 
 export interface ExploreStartupDurations {
@@ -22,6 +25,7 @@ export interface ExploreStartupDurations {
   server_promoted?: number;
   controls_unlocked_to_first_usable_frame?: number;
   fallback_ready_to_server_promoted?: number;
+  api_ready_to_server_promoted?: number;
 }
 
 export interface ExploreStartupSnapshot {
@@ -126,6 +130,21 @@ function syncBrowserGlobal(): void {
   };
 }
 
+function clearVisitPerformance({ visitId, marks }: ExploreStartupSnapshot): void {
+  if (typeof performance === 'undefined') return;
+  try {
+    for (const stage of Object.keys(marks) as Stage[]) {
+      performance.clearMarks?.(getMarkName(visitId, stage));
+      if (stage !== 'enter') performance.clearMeasures?.(getMeasureName(visitId, 'enter', stage));
+    }
+    performance.clearMeasures?.(getMeasureName(visitId, 'controls_unlocked', 'first_usable_frame'));
+    performance.clearMeasures?.(getMeasureName(visitId, 'fallback_ready', 'server_promoted'));
+    performance.clearMeasures?.(getMeasureName(visitId, 'api_ready', 'server_promoted'));
+  } catch {
+    // Performance entries may be restricted by the browser.
+  }
+}
+
 function archiveVisit(visit: InternalVisit): void {
   const snapshot = cloneSnapshot(visit);
   const existingIndex = visitHistory.findIndex((entry) => entry.visitId === snapshot.visitId);
@@ -134,7 +153,8 @@ function archiveVisit(visit: InternalVisit): void {
   } else {
     visitHistory.push(snapshot);
     if (visitHistory.length > MAX_HISTORY_ENTRIES) {
-      visitHistory = visitHistory.slice(visitHistory.length - MAX_HISTORY_ENTRIES);
+      const evicted = visitHistory.shift();
+      if (evicted) clearVisitPerformance(evicted);
     }
   }
 }
@@ -178,7 +198,16 @@ export function endExploreVisit(): void {
 }
 
 export function markExplore(stage: Stage, detail?: ExploreStartupMarkDetail): void {
+  if (stage === 'textures_ready' && detail?.texturesTotal !== undefined &&
+    (detail.texturesTotal < getEssentialTextureIds().length ||
+      (detail.texturesLoaded ?? 0) < detail.texturesTotal)) return;
+
   const visit = ensureActiveVisit();
+  if (stage === 'server_promoted' && (
+    visit.marks.fallback_ready === undefined || visit.marks.api_ready === undefined ||
+    visit.sources.first_usable_frame !== 'FALLBACK_DATASET' ||
+    (detail?.source !== 'SPICE_KERNELS' && detail?.source !== 'CACHE_HIT')
+  )) return;
 
   // Distinguish the first truly usable WebGL frame from loading screen removal.
   if (stage === 'first_usable_frame' && visit.marks.controls_unlocked === undefined) {
@@ -224,6 +253,15 @@ export function markExplore(stage: Stage, detail?: ExploreStartupMarkDetail): vo
     safePerformanceMeasure(
       getMeasureName(visit.visitId, 'fallback_ready', 'server_promoted'),
       getMarkName(visit.visitId, 'fallback_ready'),
+      stageMark,
+    );
+  }
+
+  if (stage === 'server_promoted' && visit.marks.api_ready !== undefined) {
+    visit.durations.api_ready_to_server_promoted = now - visit.marks.api_ready;
+    safePerformanceMeasure(
+      getMeasureName(visit.visitId, 'api_ready', 'server_promoted'),
+      getMarkName(visit.visitId, 'api_ready'),
       stageMark,
     );
   }

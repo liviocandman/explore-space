@@ -14,7 +14,7 @@ import { usePlanetsToRender, SUN_BODY_ID } from './scene/usePlanetsToRender';
 import { usePlanetInteraction } from './scene/usePlanetInteraction';
 import { PLANET_MOONS } from '@/lib/textureConfig';
 import { BODY_IDS } from '@/lib/types';
-import type { EphemerisData } from '@/lib/types';
+import type { DataSource, EphemerisData } from '@/lib/types';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { markExplore } from '@/lib/exploreStartup';
@@ -26,10 +26,12 @@ const ALL_PLANET_IDS = [
 
 interface SolarSystemLayerProps {
   ephemerisData?: EphemerisData[];
+  source?: DataSource | null;
+  isFallback?: boolean;
   controlsUnlocked?: boolean;
 }
 
-export function SolarSystemLayer({ ephemerisData, controlsUnlocked = false }: SolarSystemLayerProps) {
+export function SolarSystemLayer({ ephemerisData, source, isFallback, controlsUnlocked = false }: SolarSystemLayerProps) {
   const { tier } = useQualityTier();
   const hudVisible = useExperienceStore(state => state.hudVisible);
   const orbits = useExperienceStore(state => state.orbitsVisible);
@@ -67,32 +69,29 @@ export function SolarSystemLayer({ ephemerisData, controlsUnlocked = false }: So
   const { planetsToRender, ephemerisById } = usePlanetsToRender(ephemerisData, tier, viewMode);
 
   const hasRenderedPlanets = planetsToRender.some(Boolean);
-  const markedFirstUsableFrameRef = useRef(false);
-  const firstFrameRafRef = useRef<number | null>(null);
+  const frameState = useRef<'initial' | 'fallback' | 'done'>('initial');
+  const pendingFrame = useRef<number | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (firstFrameRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(firstFrameRafRef.current);
-        firstFrameRafRef.current = null;
-      }
-    };
+  useEffect(() => () => {
+    if (pendingFrame.current !== null) {
+      cancelAnimationFrame(pendingFrame.current);
+      pendingFrame.current = null;
+    }
   }, []);
 
   useFrame(() => {
-    if (markedFirstUsableFrameRef.current || firstFrameRafRef.current !== null) return;
-    if (!controlsUnlocked || !hasRenderedPlanets) return;
+    if (!controlsUnlocked || !hasRenderedPlanets || pendingFrame.current !== null) return;
+    if (frameState.current === 'done') return;
+    const promoting = frameState.current === 'fallback';
+    if (promoting && (isFallback || (source !== 'SPICE_KERNELS' && source !== 'CACHE_HIT'))) return;
 
-    if (typeof requestAnimationFrame === 'function') {
-      firstFrameRafRef.current = requestAnimationFrame(() => {
-        firstFrameRafRef.current = null;
-        markedFirstUsableFrameRef.current = true;
-        markExplore('first_usable_frame');
-      });
-    } else {
-      markedFirstUsableFrameRef.current = true;
-      markExplore('first_usable_frame');
-    }
+    // The layout effect above published this render's data. R3F draws after
+    // useFrame, so capture its source and report only on the next animation tick.
+    pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = null;
+      markExplore(promoting ? 'server_promoted' : 'first_usable_frame', { source });
+      frameState.current = source === 'FALLBACK_DATASET' ? 'fallback' : 'done';
+    });
   });
 
   const { handlePlanetClick, handlePlanetDoubleClick } = usePlanetInteraction({

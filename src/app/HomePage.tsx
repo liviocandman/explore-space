@@ -125,13 +125,13 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
   }, []);
 
   useEffect(() => {
-    if (
-      loadingProgress.texturesTotal > 0 &&
-      loadingProgress.texturesLoaded >= loadingProgress.texturesTotal
-    ) {
-      markExplore('textures_ready');
+    if (ephemerisData.length > 0) {
+      markExplore('textures_ready', {
+        texturesLoaded: loadingProgress.texturesLoaded,
+        texturesTotal: loadingProgress.texturesTotal,
+      });
     }
-  }, [loadingProgress.texturesLoaded, loadingProgress.texturesTotal]);
+  }, [ephemerisData.length, loadingProgress.texturesLoaded, loadingProgress.texturesTotal]);
 
   useEffect(() => {
     if (showSceneControls) {
@@ -180,6 +180,8 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
       {isWebGLSupported && !fatalSceneError && (
         <SceneManager
           ephemerisData={ephemerisData}
+          source={source}
+          isFallback={isFallback}
           showLoadingFallback={showSceneControls}
           controlsUnlocked={showSceneControls}
           onRendererInitializationError={handleRendererInitializationError}

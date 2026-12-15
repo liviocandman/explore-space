@@ -86,6 +86,43 @@ describe('exploreStartup', () => {
     expect(window.__EXPLORE_STARTUP__?.latest).toEqual(snapshot);
   });
 
+  it('waits for all essential textures even if the Sun finishes first', () => {
+    markExplore('enter');
+    markExplore('textures_ready', { texturesLoaded: 1, texturesTotal: 1 });
+    expect(getExploreStartupSnapshot().marks.textures_ready).toBeUndefined();
+    markExplore('textures_ready', { texturesLoaded: 8, texturesTotal: 9 });
+    expect(getExploreStartupSnapshot().marks.textures_ready).toBeUndefined();
+    markExplore('textures_ready', { texturesLoaded: 9, texturesTotal: 9 });
+    expect(getExploreStartupSnapshot().marks.textures_ready).toBeDefined();
+  });
+
+  it('requires an actual fallback frame before promotion', () => {
+    markExplore('enter');
+    markExplore('fallback_ready', { source: 'FALLBACK_DATASET' });
+    markExplore('api_ready', { source: 'SPICE_KERNELS' });
+    markExplore('controls_unlocked', { source: 'SPICE_KERNELS' });
+    markExplore('first_usable_frame', { source: 'SPICE_KERNELS' });
+    markExplore('server_promoted', { source: 'SPICE_KERNELS' });
+    expect(getExploreStartupSnapshot().marks.server_promoted).toBeUndefined();
+  });
+
+  it('clears only the evicted visit from the Performance API', () => {
+    const marks = vi.spyOn(performance, 'clearMarks');
+    const measures = vi.spyOn(performance, 'clearMeasures');
+    for (let i = 0; i < 21; i++) {
+      startExploreVisit();
+      markExplore('controls_unlocked');
+      markExplore('first_usable_frame');
+      endExploreVisit();
+    }
+    expect(getExploreStartupHistory()).toHaveLength(20);
+    expect(marks).toHaveBeenCalledWith('explore:v1:enter');
+    expect(measures).toHaveBeenCalledWith('explore:v1:enter->controls_unlocked');
+    expect(measures).toHaveBeenCalledWith('explore:v1:controls_unlocked->first_usable_frame');
+    expect(marks).not.toHaveBeenCalledWith('explore:v2:enter');
+    expect(measures).not.toHaveBeenCalledWith('explore:v2:enter->controls_unlocked');
+  });
+
   it('tracks fallback readiness and server promotion latency', () => {
     const measureSpy = vi.spyOn(performance, 'measure');
 
@@ -97,7 +134,7 @@ describe('exploreStartup', () => {
     now = 1780;
     markExplore('controls_unlocked', { source: 'FALLBACK_DATASET' });
     now = 1810;
-    markExplore('first_usable_frame');
+    markExplore('first_usable_frame', { source: 'FALLBACK_DATASET' });
     now = 4200;
     markExplore('api_ready', { source: 'CACHE_HIT' });
     now = 4210;
@@ -107,6 +144,7 @@ describe('exploreStartup', () => {
     expect(snapshot.sources).toEqual({
       fallback_ready: 'FALLBACK_DATASET',
       controls_unlocked: 'FALLBACK_DATASET',
+      first_usable_frame: 'FALLBACK_DATASET',
       api_ready: 'CACHE_HIT',
       server_promoted: 'CACHE_HIT',
     });
@@ -114,6 +152,7 @@ describe('exploreStartup', () => {
     expect(snapshot.durations.fallback_ready).toBe(1500);
     expect(snapshot.durations.server_promoted).toBe(4110);
     expect(snapshot.durations.fallback_ready_to_server_promoted).toBe(2610);
+    expect(snapshot.durations.api_ready_to_server_promoted).toBe(10);
 
     expect(measureSpy).toHaveBeenCalledWith(
       'explore:v1:fallback_ready->server_promoted',
@@ -249,7 +288,9 @@ describe('exploreStartup', () => {
     expect(() => {
       for (const stage of stages) {
         now += 10;
-        markExplore(stage);
+        markExplore(stage, {
+          source: stage === 'first_usable_frame' ? 'FALLBACK_DATASET' : 'SPICE_KERNELS',
+        });
       }
     }).not.toThrow();
 
