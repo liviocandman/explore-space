@@ -82,7 +82,7 @@ describe('useEphemeris', () => {
     await waitFor(() => expect(result.current.data).toHaveLength(2));
 
     rerender({ date: '2026-07-26' });
-    await waitFor(() => expect(result.current.isLoading).toBe(true));
+    expect(result.current.isLoading).toBe(false);
     expect(result.current.data).toHaveLength(2);
 
     const next = payload('SPICE_KERNELS');
@@ -173,8 +173,8 @@ describe('useEphemeris', () => {
       finish(success(recovered));
       await refreshPromise;
     });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.data).toEqual(recovered.data);
+    await waitFor(() => expect(result.current.data).toEqual(recovered.data));
+    expect(result.current.isLoading).toBe(false);
     expect(result.current.source).toBe('SPICE_KERNELS');
     expect(result.current.isFallback).toBe(false);
     expect(result.current.error).toBeNull();

@@ -93,6 +93,17 @@ describe('HUD', () => {
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
   });
 
+  it('offers manual reconnection only while degraded and recovery is exhausted', () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<HUD isFallback />);
+    expect(screen.queryByRole('button', { name: 'Reconectar' })).toBeNull();
+    rerender(<HUD isFallback onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconectar' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    rerender(<HUD onRetry={onRetry} />);
+    expect(screen.queryByRole('button', { name: 'Reconectar' })).toBeNull();
+  });
+
   it('toggles orbit guides and hides the HUD without switching perspectives', () => {
     render(<HUD />);
     expect(screen.queryByRole('button', { name: /Cinema|Atlas|Voo|Próximo planeta/ })).toBeNull();

@@ -11,10 +11,11 @@ import type { EphemerisData, EphemerisResponse, DataSource, OrbitLineProfile } f
 import { USE_BACKEND_ORBIT_READY } from "@/lib/types";
 import { isFallbackSource } from "@/lib/ephemerisStatus";
 import { parseRetryAfter } from "@/lib/trajectoryRequestErrors";
-import { coversInstant, explorePackage, fetchExplorePackage, prepareCoveredPlanets, sampleCoveredPlanets } from "@/lib/exploreEphemeris";
+import { coversInstant, prepareCoveredPlanets, sampleCoveredPlanets } from "@/lib/exploreEphemeris";
 import { useSolarStore } from "@/store/solarStore";
 import { TRAJECTORY_DAY_MS } from "@/lib/trajectoryRequestWindow";
-import { toast } from "sonner";
+import fallback from "@/lib/fallback_planets.json";
+import { clockRuntime } from "@/lib/time/clockRuntime";
 
 // --- Types ---
 
@@ -43,7 +44,8 @@ export type EphemerisErrorType =
   | "UNKNOWN_ERROR";
 
 interface UseEphemerisOptions {
-  exploreBootstrap?: boolean;
+  coverBaseDate?: boolean;
+  fallbackDelayMs?: number;
   date?: string; // YYYY-MM-DD format
   spanDays?: number;
   autoFetch?: boolean;
@@ -117,18 +119,21 @@ function validateData(data: EphemerisData[]): EphemerisData[] {
   });
 }
 
-async function loadFallbackData(): Promise<EphemerisData[]> {
-  try {
-    const fallback = await import("@/lib/fallback_planets.json");
-    const validated = validateData(fallback.data as EphemerisData[]);
-    console.log(
-      `[useEphemeris] Loaded ${validated.length} bodies from fallback`,
-    );
-    return validated;
-  } catch (error) {
-    console.error("[useEphemeris] Failed to load fallback data:", error);
-    return [];
-  }
+const fallbackData = validateData(fallback.data as EphemerisData[]);
+const recoveryDelays = [3000, 6000, 12000, 20000, 30000, 30000, 30000, 30000];
+
+function waitForVisibility(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    function resume() {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener("visibilitychange", resume);
+      signal.removeEventListener("abort", resume);
+      resolve();
+    }
+    document.addEventListener("visibilitychange", resume);
+    signal.addEventListener("abort", resume);
+    resume();
+  });
 }
 
 function toEphemerisError(error: EphemerisFetchError): EphemerisError {
@@ -271,7 +276,8 @@ async function fetchEphemeris({
 export function useEphemeris(options: UseEphemerisOptions = {}) {
   const {
     date: baseDate = new Date().toISOString().split("T")[0],
-    exploreBootstrap = false,
+    coverBaseDate = false,
+    fallbackDelayMs = 1500,
     spanDays = 30,
     autoFetch = true,
     timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -282,166 +288,95 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
 
   // The planetary API's date is the inclusive END of its UTC window. End
   // tomorrow so today's afternoon and evening can replace the local samples.
-  const date = exploreBootstrap
+  const date = coverBaseDate
     ? new Date(Date.parse(baseDate) + TRAJECTORY_DAY_MS).toISOString().slice(0, 10)
     : baseDate;
   const queryClient = useQueryClient();
-  const [fallbackData, setFallbackData] = useState<EphemerisData[] | null>(
-    null,
-  );
-  const [fallbackError, setFallbackError] = useState<EphemerisError | null>(
-    null,
-  );
-  const [isFallbackLoading, setIsFallbackLoading] = useState(false);
+  const [showFallback, setShowFallback] = useState(false);
+  const [previous, setPrevious] = useState<EphemerisResponse>();
+  const queryKey = ["ephemeris", date, spanDays, orbitReady, orbitProfile, orbitLineOnly];
+  async function request(signal: AbortSignal, force = false) {
+    if (coverBaseDate && document.hidden) {
+      await waitForVisibility(signal);
+      signal.throwIfAborted();
+    }
+    const response = await fetchEphemeris({
+      date, spanDays, timeoutMs, orbitReady, orbitProfile, orbitLineOnly, signal, force,
+    });
+    if (coverBaseDate && (response.meta.requestedDate !== date || isFallbackSource(response.meta.source))) {
+      throw new EphemerisFetchError("VALIDATION_ERROR", "Awaiting SPICE data for the requested date", true);
+    }
+    return response;
+  }
 
   const query = useQuery<EphemerisResponse, EphemerisFetchError>({
-    queryKey: ["ephemeris", date, spanDays, orbitReady, orbitProfile, orbitLineOnly],
-    queryFn: ({ signal }) =>
-      fetchEphemeris({ date, spanDays, timeoutMs, orbitReady, orbitProfile, orbitLineOnly, signal }),
+    queryKey,
+    queryFn: ({ signal }) => request(signal),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     // Keep bodies mounted while a Jump requests a different window. Scene
     // consumers decide whether that retained window covers the current time.
     placeholderData: keepPreviousData,
     enabled: autoFetch,
     retry: (failureCount, error) =>
-      error.canRetry && failureCount < MAX_RETRIES,
+      error.canRetry && failureCount < MAX_RETRIES + (coverBaseDate ? recoveryDelays.length : 0),
     retryDelay: (attempt, error) => Math.max(
-      RETRY_DELAY_MS * (attempt + 1),
+      recoveryDelays[attempt - MAX_RETRIES] ?? RETRY_DELAY_MS * (attempt + 1),
       (error.retryAt ?? 0) - Date.now(),
     ),
     staleTime: STALE_TIME_MS,
     networkMode: "always",
   });
 
-  const inPackageWindow = useSolarStore(state =>
-    exploreBootstrap && coversInstant(explorePackage, state.currentTime.getTime()));
-  const bootstrap = useQuery({
-    queryKey: ["explore-ephemeris", explorePackage.url],
-    queryFn: fetchExplorePackage,
-    enabled: autoFetch && inPackageWindow,
-    staleTime: Infinity,
-    retry: false,
-    networkMode: "always",
-  });
-  const apiWindow = useMemo(() =>
-    exploreBootstrap && !query.isPlaceholderData && query.data?.meta.requestedDate === date
-      ? prepareCoveredPlanets(query.data) : null,
-  [date, exploreBootstrap, query.data, query.isPlaceholderData]);
-  const apiCoversTime = useSolarStore(state => coversInstant(apiWindow, state.currentTime.getTime()));
-  const local = autoFetch && inPackageWindow ? bootstrap.data : undefined;
-  const window = apiCoversTime ? apiWindow : local;
-  // Keep scene inputs stable during playback. The existing frame loop samples
-  // these trajectories continuously once the initial positions are mounted.
-  const sampled = useMemo(() => window && sampleCoveredPlanets(window, useSolarStore.getState().currentTime.getTime()), [window]);
-  const waitingForPackage = autoFetch && inPackageWindow && bootstrap.isPending && !apiCoversTime;
-  const usingPackage = !!local && !apiCoversTime;
+  const current = query.isPlaceholderData ? undefined : query.data;
+  // Keep the last mounted scene even if a new date ends in a terminal error.
+  if (current && current !== previous) setPrevious(current);
+  const displayed = current ?? previous;
+  const data = useMemo(() => {
+    if (!coverBaseDate || !displayed) return displayed?.data;
+    const window = prepareCoveredPlanets(displayed);
+    const ms = clockRuntime.isInitialized()
+      ? clockRuntime.getTimeMs() : useSolarStore.getState().currentTime.getTime();
+    // Outside coverage retain the supplied sample and its original timestamp.
+    return window && coversInstant(window, ms) ? sampleCoveredPlanets(window, ms) : displayed.data;
+  }, [coverBaseDate, displayed]);
 
-  const COLD_START_THRESHOLD_MS = 1000;
-
+  const failed = !!query.error && !query.error.isAbort;
+  const pending = coverBaseDate && autoFetch && !displayed && !showFallback;
   useEffect(() => {
-    if (!query.isFetching || usingPackage) return;
+    if (!pending) return;
+    const timer = setTimeout(() => setShowFallback(true), fallbackDelayMs);
+    return () => clearTimeout(timer);
+  }, [pending, fallbackDelayMs]);
 
-    const timer = setTimeout(() => {
-      if (query.isFetching) {
-        toast.info("Conectando aos servidores espaciais...", {
-          id: "cold-start-toast",
-          duration: 8000,
-        });
-      }
-    }, COLD_START_THRESHOLD_MS);
+  if (pending && query.failureCount > 0) setShowFallback(true);
+  if (failed && !displayed && !showFallback) setShowFallback(true);
+  if (displayed && showFallback) setShowFallback(false);
 
-    return () => {
-      clearTimeout(timer);
-      toast.dismiss("cold-start-toast");
-    };
-  }, [query.isFetching, usingPackage]);
-
-  useEffect(() => {
-    if (!query.data || query.isPlaceholderData) return;
-
-    const timeoutId = setTimeout(() => {
-      setFallbackData(null);
-      setFallbackError(null);
-      setIsFallbackLoading(false);
-    }, 0);
-
-    return () => clearTimeout(timeoutId);
-  }, [query.data, query.isPlaceholderData]);
-
-  useEffect(() => {
-    if (!query.error || query.error.isAbort || usingPackage || waitingForPackage) return;
-
-    let cancelled = false;
-    const timeoutId = setTimeout(() => {
-      if (cancelled) return;
-
-      setIsFallbackLoading(true);
-
-      loadFallbackData()
-        .then((data) => {
-          if (cancelled) return;
-          setFallbackData(data);
-          setFallbackError(toEphemerisError(query.error));
-        })
-        .finally(() => {
-          if (!cancelled) {
-            setIsFallbackLoading(false);
-          }
-        });
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-  }, [query.error, usingPackage, waitingForPackage]);
-
-  const displayed = window?.response ?? (waitingForPackage ? undefined : query.data);
-  const data = sampled ?? displayed?.data ?? (waitingForPackage ? null : fallbackData) ?? [];
-  // Status follows the displayed payload, including successful mixed responses.
-  // Keep it during retries until another response actually replaces these data.
-  const source: DataSource | null = displayed?.meta.source ??
-    (!waitingForPackage && fallbackData !== null ? "FALLBACK_DATASET" : null);
+  const source = displayed?.meta.source ?? (showFallback ? "FALLBACK_DATASET" : null);
   const isFallback = isFallbackSource(source);
-  const isLoading = waitingForPackage || (!window && (query.isFetching || isFallbackLoading));
-
-  const retry = () => {
-    setFallbackError(null);
-    query.refetch();
-  };
-
+  const retry = () => { void query.refetch(); };
   const refresh = async () => {
-    setFallbackError(null);
-
     try {
       await queryClient.fetchQuery({
-        queryKey: ["ephemeris", date, spanDays, orbitReady, orbitProfile, orbitLineOnly],
+        queryKey,
         staleTime: 0,
-        queryFn: ({ signal }) =>
-          fetchEphemeris({
-            date,
-            spanDays,
-            timeoutMs,
-            force: true,
-            orbitReady,
-            orbitProfile,
-            orbitLineOnly,
-            signal,
-          }),
+        queryFn: ({ signal }) => request(signal, true),
       });
-    } catch (error) {
-      if (error instanceof EphemerisFetchError && error.isAbort) return;
-      // Let the query error flow trigger fallback handling in the effect.
+    } catch {
+      // The query observer receives the error and keeps the displayed scene.
     }
   };
 
   return {
-    data,
-    isLoading,
-    error: query.error && !window && !waitingForPackage ? fallbackError : null,
+    data: data ?? (showFallback ? fallbackData : []),
+    isLoading: !data && !showFallback && query.isFetching,
+    error: isFallback && query.error && !query.error.isAbort ? toEphemerisError(query.error) : null,
+    recoveryExhausted: isFallback && !!query.error?.canRetry && !query.isFetching,
     source,
     isFallback,
     retry,
     refresh,
-    retryCount: query.failureCount ?? 0,
+    retryCount: query.failureCount,
   };
 }

@@ -1,13 +1,6 @@
 import { BASELINE_PLANET_IDS } from './trajectoryPolicy';
 import { buildTrajectorySegments, sampleTrajectoryStateAtTime, type TrajectorySegment } from './trajectoryEngine';
 import { BODY_IDS, type EphemerisData, type EphemerisPosition, type EphemerisResponse } from './types';
-import manifest from '../../public/ephemeris/manifest.json';
-
-export const explorePackage = {
-  url: manifest.url,
-  start: Date.parse(manifest.start),
-  end: Date.parse(manifest.end),
-};
 
 interface CoveredPlanets {
   response: EphemerisResponse;
@@ -60,16 +53,4 @@ export function sampleCoveredPlanets(window: CoveredPlanets, ms: number): Epheme
     const sampled = parts && sampleTrajectoryStateAtTime(parts, ms);
     return { ...body, ...sampled, timestamp };
   });
-}
-
-export async function fetchExplorePackage({ signal }: { signal: AbortSignal }): Promise<CoveredPlanets> {
-  const response = await fetch(explorePackage.url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-  });
-  if (!response.ok) throw new Error('Explore ephemeris package unavailable');
-  const window = prepareCoveredPlanets(await response.json());
-  if (!window || !coversInstant(window, explorePackage.start) || !coversInstant(window, explorePackage.end)) {
-    throw new Error('Explore ephemeris package has incomplete coverage');
-  }
-  return window;
 }

@@ -1,114 +1,106 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { createHash } from 'node:crypto';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropsWithChildren } from 'react';
-import type { EphemerisResponse } from '@/lib/types';
-import { explorePackage } from '@/lib/exploreEphemeris';
-import { useSolarStore } from '@/store/solarStore';
+import fallback from '@/lib/fallback_planets.json';
+import { clockRuntime } from '@/lib/time/clockRuntime';
 import { useEphemeris } from './useEphemeris';
 
-const bytes = readFileSync(resolve('public', explorePackage.url.slice(1)));
-const local: EphemerisResponse = JSON.parse(bytes.toString());
-const hour = 3_600_000;
-const instant = explorePackage.start + 36.5 * hour;
-const baseDate = new Date(instant).toISOString().slice(0, 10);
-const apiDate = new Date(instant + 24 * hour).toISOString().slice(0, 10);
-const originalTime = useSolarStore.getState().currentTime;
-
-function deferred() {
-  let finish!: (value: Response) => void;
-  const promise = new Promise<Response>(resolve => { finish = resolve; });
-  return { finish, promise };
+const instant = Date.parse('2026-12-15T23:30:00Z');
+function live(requestedDate = '2026-12-16') {
+  return Response.json({
+    meta: { source: 'SPICE_KERNELS', requestedDate },
+    data: fallback.data.map(body => ({
+      ...body,
+      trajectory: [-1, 1].map(offset => ({
+        timestamp: new Date(instant + offset * 1800000).toISOString(),
+        position: body.position, velocity: { x: 0, y: 0, z: 0 },
+      })),
+    })),
+  });
 }
 
-function mount() {
-  const api = deferred();
-  const file = deferred();
-  const fetcher = vi.fn((url: string) => url === explorePackage.url ? file.promise : api.promise);
+function mount(fetcher: ReturnType<typeof vi.fn>) {
   vi.stubGlobal('fetch', fetcher);
+  vi.spyOn(clockRuntime, 'isInitialized').mockReturnValue(true);
+  vi.spyOn(clockRuntime, 'getTimeMs').mockReturnValue(instant);
   const client = new QueryClient();
   function Wrapper({ children }: PropsWithChildren) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
-  const hook = renderHook(() => useEphemeris({ date: baseDate, exploreBootstrap: true }), { wrapper: Wrapper });
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([
-    explorePackage.url, expect.stringContaining(`/api/ephemeris?date=${apiDate}&spanDays=30`),
-  ]));
-  return { ...hook, api, file };
+  return renderHook(() => useEphemeris({ date: '2026-12-15', coverBaseDate: true, fallbackDelayMs: 30 }), { wrapper: Wrapper });
 }
 
-const live = (): EphemerisResponse => ({ ...local, meta: { ...local.meta, requestedDate: apiDate, source: 'CACHE_HIT' } });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
-describe('Explore ephemeris bootstrap', () => {
-  beforeEach(() => useSolarStore.setState({ currentTime: new Date(instant) }));
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    useSolarStore.setState({ currentTime: originalTime });
-  });
-
-  it('opens on the published samples at the simulation instant while the API is pending', async () => {
-    expect(explorePackage.url).toContain(createHash('sha256').update(bytes).digest('hex').slice(0, 16));
-    const { result, api, file } = mount();
-    file.finish(Response.json(local));
-    await waitFor(() => expect(result.current.data).toHaveLength(9));
-    const earth = result.current.data.find(body => body.bodyId === '399')!;
-    expect(earth.timestamp).toBe(new Date(instant).toISOString());
-    expect(earth.position).not.toEqual(earth.trajectory![0].position);
-    expect(result.current.isLoading).toBe(false);
-    api.finish(Response.json(live()));
-    await waitFor(() => expect(result.current.source).toBe('CACHE_HIT'));
-    expect(result.current.data.find(body => body.bodyId === '399')?.position).toEqual(earth.position);
-  });
-
-  it('keeps a covered API result when the JSON finishes later', async () => {
-    const { result, api, file } = mount();
-    api.finish(Response.json(live()));
-    await waitFor(() => expect(result.current.source).toBe('CACHE_HIT'));
-    await act(async () => file.finish(Response.json(local)));
-    expect(result.current.source).toBe('CACHE_HIT');
-  });
-
-  it.each(['error', 'degraded', 'incomplete', 'gap', 'wrong date'])('keeps the package after an API %s', async problem => {
-    const { result, api, file } = mount();
-    file.finish(Response.json(local));
-    await waitFor(() => expect(result.current.data).toHaveLength(9));
-    const previous = result.current.data;
-    const response = structuredClone(live());
-    if (problem === 'degraded') response.meta.source = 'SPICE_AND_FALLBACK';
-    if (problem === 'incomplete') response.data.pop();
-    if (problem === 'gap') response.data[1].trajectory!.splice(8, 10);
-    if (problem === 'wrong date') response.meta.requestedDate = baseDate;
-    await act(async () => {
-      api.finish(problem === 'error' ? new Response(null, { status: 422 }) : Response.json(response));
-      await new Promise(resolve => setTimeout(resolve, 10));
-    });
-    expect(result.current.data).toBe(previous);
+describe('Explore cold start', () => {
+  it('opens directly on fast SPICE with tomorrow as inclusive end', async () => {
+    const fetcher = vi.fn().mockResolvedValue(live());
+    const { result } = mount(fetcher);
+    await waitFor(() => expect(result.current.source).toBe('SPICE_KERNELS'));
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([expect.stringContaining('/api/ephemeris?date=2026-12-16')]);
     expect(result.current.isFallback).toBe(false);
+  });
+
+  it('keeps the request alive and samples the playback clock on promotion', async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const { result } = mount(fetcher);
+    expect(result.current.isLoading).toBe(true);
+    await waitFor(() => expect(result.current.source).toBe('FALLBACK_DATASET'));
+    expect(result.current.data).toEqual(fallback.data);
+    expect(result.current.isLoading).toBe(false);
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(false);
+    vi.mocked(clockRuntime.getTimeMs).mockReturnValue(instant + 5000);
+    finish(live());
+    await waitFor(() => expect(result.current.source).toBe('SPICE_KERNELS'));
+    expect(result.current.data[1].timestamp).toBe(new Date(instant + 5000).toISOString());
     expect(result.current.error).toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it.each(['missing', 'malformed'])('uses the regular API flow after a %s package', async problem => {
-    const { result, api, file } = mount();
-    const response = live();
-    response.meta.source = 'SPICE_AND_FALLBACK';
-    api.finish(Response.json(response));
-    file.finish(problem === 'missing' ? new Response(null, { status: 404 }) : Response.json({ data: [] }));
-    await waitFor(() => expect(result.current.source).toBe('SPICE_AND_FALLBACK'));
+  it('stops on permanent errors without offering recovery', async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 422 }));
+    const { result } = mount(fetcher);
+    await waitFor(() => expect(result.current.error?.canRetry).toBe(false));
+    expect(result.current.recoveryExhausted).toBe(false);
     expect(result.current.isFallback).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it('ignores a pending package after a seek outside its coverage', async () => {
-    const { result, api, file } = mount();
-    act(() => useSolarStore.setState({ currentTime: new Date(explorePackage.end + hour) }));
-    const response = live();
-    response.meta.source = 'SPICE_AND_FALLBACK';
-    api.finish(Response.json(response));
-    await waitFor(() => expect(result.current.source).toBe('SPICE_AND_FALLBACK'));
-    await act(async () => file.finish(Response.json(local)));
-    expect(result.current.source).toBe('SPICE_AND_FALLBACK');
+  it('rejects a response for another date', async () => {
+    const { result } = mount(vi.fn().mockResolvedValue(live('2026-12-14')));
+    await waitFor(() => expect(result.current.source).toBe('FALLBACK_DATASET'));
+  });
+
+  it('pauses after the burst, respects Retry-After, bounds recovery and permits manual retry', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const fetcher = vi.fn().mockImplementation(async () => new Response(null, {
+      status: 503, headers: { 'Retry-After': '5' },
+    }));
+    const { result } = mount(fetcher);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(14999);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    hidden.mockReturnValue(true);
+    await advance(10000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await advance(200000);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(fetcher).toHaveBeenCalledTimes(11);
+    expect(result.current.recoveryExhausted).toBe(true);
+    fetcher.mockResolvedValue(live());
+    act(() => result.current.retry());
+    await advance(10);
+    expect(result.current.source).toBe('SPICE_KERNELS');
+    expect(result.current.recoveryExhausted).toBe(false);
   });
 });

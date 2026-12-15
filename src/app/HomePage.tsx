@@ -50,9 +50,10 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
     error: ephemerisError,
     source,
     isFallback,
+    recoveryExhausted,
     retry,
     retryCount
-  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, exploreBootstrap: true });
+  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, coverBaseDate: true });
 
   // WebGL error detection
   const {
@@ -152,6 +153,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
       {showSceneControls && (
         <HUD
           isFallback={isFallback}
+          onRetry={recoveryExhausted ? retry : undefined}
         />
       )}
     </>
