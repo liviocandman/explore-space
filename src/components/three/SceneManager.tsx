@@ -12,6 +12,7 @@ interface SceneManagerProps {
   children?: ReactNode;
   ephemerisData?: EphemerisData[];
   showLoadingFallback?: boolean;
+  controlsUnlocked?: boolean;
   onRendererInitializationError: (error: unknown) => void;
   onSceneError?: (error: AppError) => void;
 }
@@ -20,6 +21,7 @@ export function SceneManager({
   children,
   ephemerisData,
   showLoadingFallback = true,
+  controlsUnlocked = false,
   onRendererInitializationError,
   onSceneError,
 }: SceneManagerProps) {
@@ -30,6 +32,7 @@ export function SceneManager({
           <Suspense fallback={showLoadingFallback ? <LoadingScreen /> : null}>
             <SceneCanvas
               ephemerisData={ephemerisData}
+              controlsUnlocked={controlsUnlocked}
               onRendererInitializationError={onRendererInitializationError}
             >
               {children}

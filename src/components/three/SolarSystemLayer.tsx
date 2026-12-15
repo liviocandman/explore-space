@@ -15,7 +15,9 @@ import { usePlanetInteraction } from './scene/usePlanetInteraction';
 import { PLANET_MOONS } from '@/lib/textureConfig';
 import { BODY_IDS } from '@/lib/types';
 import type { EphemerisData } from '@/lib/types';
-import { useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { markExplore } from '@/lib/exploreStartup';
 
 const ALL_PLANET_IDS = [
   BODY_IDS.MERCURY, BODY_IDS.VENUS, BODY_IDS.EARTH, BODY_IDS.MARS,
@@ -24,9 +26,10 @@ const ALL_PLANET_IDS = [
 
 interface SolarSystemLayerProps {
   ephemerisData?: EphemerisData[];
+  controlsUnlocked?: boolean;
 }
 
-export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
+export function SolarSystemLayer({ ephemerisData, controlsUnlocked = false }: SolarSystemLayerProps) {
   const { tier } = useQualityTier();
   const hudVisible = useExperienceStore(state => state.hudVisible);
   const orbits = useExperienceStore(state => state.orbitsVisible);
@@ -62,6 +65,35 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
   }, [ephemerisData, setBaseTrajectoryData]);
 
   const { planetsToRender, ephemerisById } = usePlanetsToRender(ephemerisData, tier, viewMode);
+
+  const hasRenderedPlanets = planetsToRender.some(Boolean);
+  const markedFirstUsableFrameRef = useRef(false);
+  const firstFrameRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (firstFrameRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(firstFrameRafRef.current);
+        firstFrameRafRef.current = null;
+      }
+    };
+  }, []);
+
+  useFrame(() => {
+    if (markedFirstUsableFrameRef.current || firstFrameRafRef.current !== null) return;
+    if (!controlsUnlocked || !hasRenderedPlanets) return;
+
+    if (typeof requestAnimationFrame === 'function') {
+      firstFrameRafRef.current = requestAnimationFrame(() => {
+        firstFrameRafRef.current = null;
+        markedFirstUsableFrameRef.current = true;
+        markExplore('first_usable_frame');
+      });
+    } else {
+      markedFirstUsableFrameRef.current = true;
+      markExplore('first_usable_frame');
+    }
+  });
 
   const { handlePlanetClick, handlePlanetDoubleClick } = usePlanetInteraction({
     ephemerisById,

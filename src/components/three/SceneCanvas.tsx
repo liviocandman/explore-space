@@ -33,6 +33,7 @@ const CAMERA_CONFIG = {
 interface SceneCanvasProps {
   children?: ReactNode;
   ephemerisData?: EphemerisData[];
+  controlsUnlocked?: boolean;
   onRendererInitializationError: (error: unknown) => void;
 }
 
@@ -40,7 +41,12 @@ type RendererFactory = Extract<CanvasProps['gl'], (defaults: never) => Promise<u
 
 // --- Component ---
 
-export function SceneCanvas({ children, ephemerisData, onRendererInitializationError }: SceneCanvasProps) {
+export function SceneCanvas({
+  children,
+  ephemerisData,
+  controlsUnlocked = false,
+  onRendererInitializationError,
+}: SceneCanvasProps) {
   const [nodes] = useState<LocatorNodes>(() => new Map());
   const { tier, settings } = useQualityTier();
   const rendererAttempt = useRef<{ canvas: EventTarget; result: Promise<WebGLRenderer> } | null>(null);
@@ -113,7 +119,7 @@ export function SceneCanvas({ children, ephemerisData, onRendererInitializationE
         <GlobalTimeController />
         <TrajectoryManager />
         <BodyLocators nodes={nodes}>
-          <SolarSystemLayer ephemerisData={ephemerisData} />
+          <SolarSystemLayer ephemerisData={ephemerisData} controlsUnlocked={controlsUnlocked} />
         </BodyLocators>
         <CameraController
           targetPositionKm={travelTarget}

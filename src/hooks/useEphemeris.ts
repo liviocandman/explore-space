@@ -5,7 +5,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EphemerisData, EphemerisResponse, DataSource, OrbitLineProfile } from "@/lib/types";
 import { USE_BACKEND_ORBIT_READY } from "@/lib/types";
@@ -16,6 +16,7 @@ import { useSolarStore } from "@/store/solarStore";
 import { TRAJECTORY_DAY_MS } from "@/lib/trajectoryRequestWindow";
 import fallback from "@/lib/fallback_planets.json";
 import { clockRuntime } from "@/lib/time/clockRuntime";
+import { markExplore } from "@/lib/exploreStartup";
 
 // --- Types ---
 
@@ -355,6 +356,24 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
 
   const source = displayed?.meta.source ?? (showFallback ? "FALLBACK_DATASET" : null);
   const isFallback = isFallbackSource(source);
+
+  const hadFallbackRef = useRef(false);
+  useEffect(() => {
+    if (!coverBaseDate) return;
+
+    if (showFallback && !displayed) {
+      hadFallbackRef.current = true;
+      markExplore("fallback_ready", { source: "FALLBACK_DATASET" });
+      return;
+    }
+
+    if (displayed && !isFallbackSource(displayed.meta.source)) {
+      markExplore("api_ready", { source: displayed.meta.source });
+      if (hadFallbackRef.current) {
+        markExplore("server_promoted", { source: displayed.meta.source });
+      }
+    }
+  }, [coverBaseDate, showFallback, displayed]);
   const retry = () => { void query.refetch(); };
   const refresh = async () => {
     try {

@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 import { ExploreLinkLabel } from './ExploreLinkLabel';
+import { startExploreVisit } from '@/lib/exploreStartup';
 
 const HOVER_INTENT_DELAY_MS = 250;
 const WARMUP_TIMEOUT_MS = 8_000;
@@ -77,6 +78,20 @@ export function ExploreLink({ className }: ExploreLinkProps) {
     [scheduleHoverWarmup],
   );
 
+  const handleClick = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    startExploreVisit();
+  }, []);
+
   useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
   return (
@@ -90,6 +105,7 @@ export function ExploreLink({ className }: ExploreLinkProps) {
       onPointerLeave={clearHoverTimer}
       onFocus={triggerWarmup}
       onPointerDown={triggerWarmup}
+      onClick={handleClick}
     >
       <ExploreLinkLabel />
       <span aria-hidden="true">→</span>

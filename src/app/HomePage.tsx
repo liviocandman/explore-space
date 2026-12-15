@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Toaster, toast } from 'sonner';
 import { useEphemeris } from '@/hooks/useEphemeris';
@@ -16,6 +16,7 @@ import type { AppError } from '@/components/ui/ErrorOverlay';
 import { useSolarStore } from '@/store/solarStore';
 import { StoreInitializer } from '@/components/three/StoreInitializer';
 import { DEGRADED_EPHEMERIS_MESSAGE } from '@/lib/ephemerisStatus';
+import { endExploreVisit, markExplore } from '@/lib/exploreStartup';
 
 // Dynamically import SceneManager with SSR disabled
 const SceneManager = dynamic(
@@ -103,6 +104,41 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
   const showLoadingScreen = loadingProgress.stage !== 'ready' && !showErrorOverlay;
   const showSceneControls = !showLoadingScreen && !showErrorOverlay;
 
+  const pendingVisitEndRef = useRef<{ cancelled: boolean } | null>(null);
+
+  useEffect(() => {
+    if (pendingVisitEndRef.current) {
+      pendingVisitEndRef.current.cancelled = true;
+      pendingVisitEndRef.current = null;
+    }
+    markExplore('enter');
+
+    return () => {
+      const token = { cancelled: false };
+      pendingVisitEndRef.current = token;
+      queueMicrotask(() => {
+        if (!token.cancelled) {
+          endExploreVisit();
+        }
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      loadingProgress.texturesTotal > 0 &&
+      loadingProgress.texturesLoaded >= loadingProgress.texturesTotal
+    ) {
+      markExplore('textures_ready');
+    }
+  }, [loadingProgress.texturesLoaded, loadingProgress.texturesTotal]);
+
+  useEffect(() => {
+    if (showSceneControls) {
+      markExplore('controls_unlocked', { source });
+    }
+  }, [showSceneControls, source]);
+
   useExperienceNavigation(showSceneControls);
 
   return (
@@ -145,6 +181,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
         <SceneManager
           ephemerisData={ephemerisData}
           showLoadingFallback={showSceneControls}
+          controlsUnlocked={showSceneControls}
           onRendererInitializationError={handleRendererInitializationError}
           onSceneError={setFatalSceneError}
         />
