@@ -298,4 +298,26 @@ describe('exploreStartup', () => {
     expect(Object.keys(snapshot.marks)).toHaveLength(stages.length);
     expect(snapshot.durations.controls_unlocked_to_first_usable_frame).toBe(10);
   });
+
+  it('records server_promoted for valid mixed SPICE_AND_FALLBACK and keeps it immutable on later jumps', () => {
+    markExplore('enter');
+    now = 1500;
+    markExplore('fallback_ready', { source: 'FALLBACK_DATASET' });
+    now = 1600;
+    markExplore('controls_unlocked', { source: 'FALLBACK_DATASET' });
+    now = 1650;
+    markExplore('first_usable_frame', { source: 'FALLBACK_DATASET' });
+    now = 3200;
+    markExplore('api_ready', { source: 'SPICE_AND_FALLBACK' });
+    now = 3230;
+    markExplore('server_promoted', { source: 'SPICE_AND_FALLBACK' });
+    now = 9000;
+    markExplore('server_promoted', { source: 'SPICE_KERNELS' });
+
+    const snapshot = getExploreStartupSnapshot();
+    expect(snapshot.marks.server_promoted).toBe(3230);
+    expect(snapshot.sources.server_promoted).toBe('SPICE_AND_FALLBACK');
+    expect(snapshot.durations.fallback_ready_to_server_promoted).toBe(1730);
+    expect(snapshot.durations.api_ready_to_server_promoted).toBe(30);
+  });
 });

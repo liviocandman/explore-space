@@ -203,10 +203,14 @@ export function markExplore(stage: Stage, detail?: ExploreStartupMarkDetail): vo
       (detail.texturesLoaded ?? 0) < detail.texturesTotal)) return;
 
   const visit = ensureActiveVisit();
+  const isServerSource =
+    detail?.source === 'SPICE_KERNELS' ||
+    detail?.source === 'CACHE_HIT' ||
+    detail?.source === 'SPICE_AND_FALLBACK';
   if (stage === 'server_promoted' && (
     visit.marks.fallback_ready === undefined || visit.marks.api_ready === undefined ||
     visit.sources.first_usable_frame !== 'FALLBACK_DATASET' ||
-    (detail?.source !== 'SPICE_KERNELS' && detail?.source !== 'CACHE_HIT')
+    !isServerSource
   )) return;
 
   // Distinguish the first truly usable WebGL frame from loading screen removal.

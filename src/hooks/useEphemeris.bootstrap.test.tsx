@@ -191,4 +191,81 @@ describe('Explore cold start', () => {
     expect(result.current.source).toBe('SPICE_KERNELS');
     expect(result.current.recoveryExhausted).toBe(false);
   });
+
+  it('accepts segmented barycentric additionalTrajectories covering the active instant in one request', async () => {
+    const response = {
+      meta: { source: 'SPICE_AND_FALLBACK', requestedDate: '2026-12-16' },
+      data: fallback.data.map(body => {
+        if (body.bodyId === '599') {
+          return {
+            ...body,
+            referenceCenter: null,
+            trajectory: [2, 4].map(offset => ({
+              timestamp: new Date(instant + offset * 1800000).toISOString(),
+              position: { x: 100, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
+            })),
+            additionalTrajectories: [{
+              referenceCenter: 'system_barycenter',
+              trajectory: [-2, 1].map(offset => ({
+                timestamp: new Date(instant + offset * 1800000).toISOString(),
+                position: body.position, velocity: { x: 0, y: 0, z: 0 },
+              })),
+            }],
+          };
+        }
+        return {
+          ...body,
+          trajectory: [-2, 4].map(offset => ({
+            timestamp: new Date(instant + offset * 1800000).toISOString(),
+            position: body.position, velocity: { x: 0, y: 0, z: 0 },
+          })),
+        };
+      }),
+    };
+    const fetcher = vi.fn().mockImplementation(async () => Response.json(response));
+    const { result } = mount(fetcher);
+    await waitFor(() => expect(result.current.source).toBe('SPICE_AND_FALLBACK'));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(result.current.isFallback).toBe(true);
+    expect(result.current.data).toHaveLength(9);
+    expect(result.current.data.find(body => body.bodyId === '599')?.referenceCenter).toBe('system_barycenter');
+  });
+
+  it('rejects segmented additionalTrajectories when there is a coverage gap at the active instant', async () => {
+    vi.useFakeTimers();
+    const gapped = {
+      meta: { source: 'SPICE_AND_FALLBACK', requestedDate: '2026-12-16' },
+      data: fallback.data.map(body => {
+        if (body.bodyId === '599') {
+          return {
+            ...body,
+            referenceCenter: null,
+            trajectory: [2, 4].map(offset => ({
+              timestamp: new Date(instant + offset * 1800000).toISOString(),
+              position: body.position, velocity: { x: 0, y: 0, z: 0 },
+            })),
+            additionalTrajectories: [{
+              referenceCenter: 'system_barycenter',
+              trajectory: [-4, -2].map(offset => ({
+                timestamp: new Date(instant + offset * 1800000).toISOString(),
+                position: body.position, velocity: { x: 0, y: 0, z: 0 },
+              })),
+            }],
+          };
+        }
+        return {
+          ...body,
+          trajectory: [-4, 4].map(offset => ({
+            timestamp: new Date(instant + offset * 1800000).toISOString(),
+            position: body.position, velocity: { x: 0, y: 0, z: 0 },
+          })),
+        };
+      }),
+    };
+    const fetcher = vi.fn().mockImplementation(async () => Response.json(gapped));
+    const { result } = mount(fetcher);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(result.current.source).toBe('FALLBACK_DATASET');
+    expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
 });

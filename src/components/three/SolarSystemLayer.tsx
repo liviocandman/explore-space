@@ -83,7 +83,10 @@ export function SolarSystemLayer({ ephemerisData, source, isFallback, controlsUn
     if (!controlsUnlocked || !hasRenderedPlanets || pendingFrame.current !== null) return;
     if (frameState.current === 'done') return;
     const promoting = frameState.current === 'fallback';
-    if (promoting && (isFallback || (source !== 'SPICE_KERNELS' && source !== 'CACHE_HIT'))) return;
+    const isServerSource =
+      source === 'SPICE_KERNELS' || source === 'CACHE_HIT' || source === 'SPICE_AND_FALLBACK';
+    if (promoting && !isServerSource) return;
+    void isFallback;
 
     // The layout effect above published this render's data. R3F draws after
     // useFrame, so capture its source and report only on the next animation tick.
