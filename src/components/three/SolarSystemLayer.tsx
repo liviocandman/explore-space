@@ -14,8 +14,10 @@ import { usePlanetsToRender, SUN_BODY_ID } from './scene/usePlanetsToRender';
 import { usePlanetInteraction } from './scene/usePlanetInteraction';
 import { PLANET_MOONS } from '@/lib/textureConfig';
 import { BODY_IDS } from '@/lib/types';
-import type { EphemerisData } from '@/lib/types';
-import { useLayoutEffect } from 'react';
+import type { DataSource, EphemerisData } from '@/lib/types';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { markExplore } from '@/lib/exploreStartup';
 
 const ALL_PLANET_IDS = [
   BODY_IDS.MERCURY, BODY_IDS.VENUS, BODY_IDS.EARTH, BODY_IDS.MARS,
@@ -24,9 +26,12 @@ const ALL_PLANET_IDS = [
 
 interface SolarSystemLayerProps {
   ephemerisData?: EphemerisData[];
+  source?: DataSource | null;
+  isFallback?: boolean;
+  controlsUnlocked?: boolean;
 }
 
-export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
+export function SolarSystemLayer({ ephemerisData, source, isFallback, controlsUnlocked = false }: SolarSystemLayerProps) {
   const { tier } = useQualityTier();
   const hudVisible = useExperienceStore(state => state.hudVisible);
   const orbits = useExperienceStore(state => state.orbitsVisible);
@@ -62,6 +67,35 @@ export function SolarSystemLayer({ ephemerisData }: SolarSystemLayerProps) {
   }, [ephemerisData, setBaseTrajectoryData]);
 
   const { planetsToRender, ephemerisById } = usePlanetsToRender(ephemerisData, tier, viewMode);
+
+  const hasRenderedPlanets = planetsToRender.some(Boolean);
+  const frameState = useRef<'initial' | 'fallback' | 'done'>('initial');
+  const pendingFrame = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (pendingFrame.current !== null) {
+      cancelAnimationFrame(pendingFrame.current);
+      pendingFrame.current = null;
+    }
+  }, []);
+
+  useFrame(() => {
+    if (!controlsUnlocked || !hasRenderedPlanets || pendingFrame.current !== null) return;
+    if (frameState.current === 'done') return;
+    const promoting = frameState.current === 'fallback';
+    const isServerSource =
+      source === 'SPICE_KERNELS' || source === 'CACHE_HIT' || source === 'SPICE_AND_FALLBACK';
+    if (promoting && !isServerSource) return;
+    void isFallback;
+
+    // The layout effect above published this render's data. R3F draws after
+    // useFrame, so capture its source and report only on the next animation tick.
+    pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = null;
+      markExplore(promoting ? 'server_promoted' : 'first_usable_frame', { source });
+      frameState.current = source === 'FALLBACK_DATASET' ? 'fallback' : 'done';
+    });
+  });
 
   const { handlePlanetClick, handlePlanetDoubleClick } = usePlanetInteraction({
     ephemerisById,

@@ -26,6 +26,7 @@ const FavoritesModal = dynamic(() => import('./FavoritesModal').then(mod => mod.
 
 interface HUDProps {
   isFallback?: boolean;
+  onRetry?: () => void;
 }
 
 function Selection({ isFallback, ask }: { isFallback: boolean; ask: () => void }) {
@@ -92,7 +93,7 @@ async function toggleFullscreen() {
   }
 }
 
-export function HUD({ isFallback = false }: HUDProps) {
+export function HUD({ isFallback = false, onRetry }: HUDProps) {
   const selection = useSolarStore(s => s.selectedPlanet);
   const viewMode = useSolarStore(s => s.viewMode);
   const toggleScale = useSolarStore(s => s.toggleViewMode);
@@ -118,6 +119,11 @@ export function HUD({ isFallback = false }: HUDProps) {
               <span>Explore Space</span>
             </button>
             <div className={styles.tools}>
+              {isFallback && onRetry && (
+                <button onClick={onRetry} aria-label="Reconectar" title="Reconectar ao servidor de efemérides">
+                  <RotateCcw /><span>Reconectar</span>
+                </button>
+              )}
               <button onClick={toggleOrbits} aria-label="Órbitas" aria-pressed={orbitsVisible} title="Mostrar ou ocultar órbitas">
                 <Orbit /><span>Órbitas</span>
               </button>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Toaster, toast } from 'sonner';
 import { useEphemeris } from '@/hooks/useEphemeris';
@@ -16,6 +16,7 @@ import type { AppError } from '@/components/ui/ErrorOverlay';
 import { useSolarStore } from '@/store/solarStore';
 import { StoreInitializer } from '@/components/three/StoreInitializer';
 import { DEGRADED_EPHEMERIS_MESSAGE } from '@/lib/ephemerisStatus';
+import { endExploreVisit, markExplore } from '@/lib/exploreStartup';
 
 // Dynamically import SceneManager with SSR disabled
 const SceneManager = dynamic(
@@ -50,9 +51,10 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
     error: ephemerisError,
     source,
     isFallback,
+    recoveryExhausted,
     retry,
     retryCount
-  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, exploreBootstrap: true });
+  } = useEphemeris({ date: trajectoryBaseDate, spanDays: 30, coverBaseDate: true });
 
   // WebGL error detection
   const {
@@ -78,7 +80,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
 
   useEffect(() => {
     if (!isFallback) toast.dismiss('degraded-ephemeris');
-    if (isLoading || !source) return;
+    if (isLoading || ephemerisData.length === 0) return;
 
     if (isFallback) {
       toast.warning('Dados degradados', {
@@ -101,6 +103,41 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
 
   const showLoadingScreen = loadingProgress.stage !== 'ready' && !showErrorOverlay;
   const showSceneControls = !showLoadingScreen && !showErrorOverlay;
+
+  const pendingVisitEndRef = useRef<{ cancelled: boolean } | null>(null);
+
+  useEffect(() => {
+    if (pendingVisitEndRef.current) {
+      pendingVisitEndRef.current.cancelled = true;
+      pendingVisitEndRef.current = null;
+    }
+    markExplore('enter');
+
+    return () => {
+      const token = { cancelled: false };
+      pendingVisitEndRef.current = token;
+      queueMicrotask(() => {
+        if (!token.cancelled) {
+          endExploreVisit();
+        }
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    if (ephemerisData.length > 0) {
+      markExplore('textures_ready', {
+        texturesLoaded: loadingProgress.texturesLoaded,
+        texturesTotal: loadingProgress.texturesTotal,
+      });
+    }
+  }, [ephemerisData.length, loadingProgress.texturesLoaded, loadingProgress.texturesTotal]);
+
+  useEffect(() => {
+    if (showSceneControls) {
+      markExplore('controls_unlocked', { source });
+    }
+  }, [showSceneControls, source]);
 
   useExperienceNavigation(showSceneControls);
 
@@ -143,7 +180,10 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
       {isWebGLSupported && !fatalSceneError && (
         <SceneManager
           ephemerisData={ephemerisData}
+          source={source}
+          isFallback={isFallback}
           showLoadingFallback={showSceneControls}
+          controlsUnlocked={showSceneControls}
           onRendererInitializationError={handleRendererInitializationError}
           onSceneError={setFatalSceneError}
         />
@@ -152,6 +192,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
       {showSceneControls && (
         <HUD
           isFallback={isFallback}
+          onRetry={recoveryExhausted ? retry : undefined}
         />
       )}
     </>
