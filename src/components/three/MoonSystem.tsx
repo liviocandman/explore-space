@@ -4,8 +4,8 @@
 
 import { useRef, useState, Suspense, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Billboard, Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { useLocator } from './BodyLocators';
 import { MoonSurfaceMaterial } from './MoonSurfaceMaterial';
 import { bodySelectionData } from '@/lib/bodyPresentation';
 import TrailLine from './TrailLine';
@@ -31,7 +31,8 @@ import { clockRuntime } from '@/lib/time/clockRuntime';
 import type { EphemerisTrajectory } from '@/lib/types';
 import { USE_BACKEND_ORBIT_READY } from '@/lib/types';
 import { resolveMoonFrame } from '@/lib/simulation/frameResolvers';
-import { resolveCoveredTargetPosition } from '@/lib/simulation/trajectoryQueries';
+import { focusSceneBody, selectSceneBody } from './scene/usePlanetInteraction';
+import { useExperienceStore } from '@/store/experienceStore';
 import { FRAME_PRIORITIES } from '@/lib/framePriorities';
 
 // ---------------------------------------------------------------------------
@@ -62,7 +63,7 @@ interface MoonMeshProps {
 // ---------------------------------------------------------------------------
 
 const AU_TO_KM = 149_597_870.7;
-const MOON_CLOSEUP_TRAVEL_RADIUS_MULTIPLIER = 2;
+
 const EMPTY_TRAJECTORY: EphemerisTrajectory[] = [];
 const EMPTY_SEGMENTS: TrajectorySegment[] = [];
 const MAX_LIGHT_FALLBACK_POINTS = 240;
@@ -130,10 +131,14 @@ function MoonMesh({
   // Keep the absolute parent KM prop available for future root-level moon rendering.
   void worldParentPositionKm;
   const meshRef = useRef<THREE.Mesh>(null);
+  const hitbox = useRef<THREE.Mesh>(null);
+  useLocator(bodyId, meshRef, hitbox, parentId);
   const groupRef = useRef<THREE.Group>(null);
   const lookupCacheRef = useRef(createTemporalLookupCache());
   const parentLookupCacheRef = useRef(createTemporalLookupCache());
   const [isHovered, setIsHovered] = useState(false);
+  const focused = useSolarStore(state => state.cameraFocusBodyId === bodyId);
+  const hudVisible = useExperienceStore(state => state.hudVisible);
   const absPositionKmRef = useRef(new THREE.Vector3());
   const localPositionKmRef = useRef(new THREE.Vector3());
 
@@ -202,24 +207,18 @@ function MoonMesh({
   const name = config.englishName;
 
   const handleClick = () => {
-    setSelectedPlanet({
+    selectSceneBody({
       bodyId,
       name: config.name,
       englishName: config.englishName,
       parentId,
       parentName,
-    });
+    }, { setSelectedPlanet, resetTravel, setViewMode, setTravelTarget });
   };
 
   const handleDoubleClick = () => {
-    handleClick(); // Set selected state
-    resetTravel();
-    const absolutePos = resolveCoveredTargetPosition(bodyId, clockRuntime.getTimeMs());
-    if (!absolutePos) return;
-
-    setViewMode('realistic');
-    const realisticRadius = getRadius(bodyId, 'MOON', 'realistic');
-    setTravelTarget(absolutePos, realisticRadius * MOON_CLOSEUP_TRAVEL_RADIUS_MULTIPLIER);
+    focusSceneBody({ bodyId, name: config.name, englishName: config.englishName, parentId, parentName },
+      { setSelectedPlanet, resetTravel, setViewMode, setTravelTarget });
   };
 
   const events = {
@@ -227,10 +226,12 @@ function MoonMesh({
     onDoubleClick: handleDoubleClick,
     onPointerEnter: () => {
       setIsHovered(true);
+      useSolarStore.getState().setHoveredPlanetId(bodyId);
       document.body.style.cursor = 'pointer';
     },
     onPointerLeave: () => {
       setIsHovered(false);
+      useSolarStore.getState().setHoveredPlanetId(null);
       document.body.style.cursor = 'auto';
     },
   };
@@ -238,16 +239,12 @@ function MoonMesh({
   const isDataLoading = masterSegments.length === 0;
   const currentRadius = isDataLoading ? 0 : radius;
 
-  const fontSize = viewMode === 'didactic' ? radius * 0.8 : radius * 12;
   const hitboxRadius = viewMode === 'realistic' ? Math.max(radius * 40, 0.1) : radius * 1.5;
-  const labelY = isHovered ? radius * 1.8 : -radius * 1.8;
-  const labelColor = isHovered ? '#ffffff' : '#8ab4d8';
-  const labelAnchorY = isHovered ? 'bottom' : 'top';
 
   return (
     <group name={bodyId} ref={groupRef} visible={!isDataLoading}>
-      <mesh {...events} userData={bodySelectionData(bodyId, 'hitbox')} geometry={HITBOX_SPHERE} scale={isDataLoading ? 0 : hitboxRadius} renderOrder={-1} dispose={null}>
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      <mesh ref={hitbox} {...events} userData={bodySelectionData(bodyId, 'hitbox')} geometry={HITBOX_SPHERE} scale={isDataLoading ? 0 : hitboxRadius} renderOrder={-1} dispose={null}>
+        <meshBasicMaterial visible={false} />
       </mesh>
 
       <mesh ref={meshRef} {...events} userData={bodySelectionData(bodyId, 'surface')} scale={currentRadius}>
@@ -261,7 +258,7 @@ function MoonMesh({
         />
       </mesh>
 
-      {isHovered && !isDataLoading && (
+      {hudVisible && !focused && isHovered && !isDataLoading && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <ringGeometry args={[radius * 1.15, radius * 1.3, 32]} />
           <meshBasicMaterial
@@ -273,23 +270,7 @@ function MoonMesh({
         </mesh>
       )}
 
-      {!isDataLoading && (
-        <Billboard follow lockX={false} lockY={false} lockZ={false}>
-          <Text
-            {...events}
-            userData={bodySelectionData(bodyId, 'label')}
-            position={[0, labelY, 0]}
-            fontSize={fontSize}
-            color={labelColor}
-            anchorX="center"
-            anchorY={labelAnchorY as 'top' | 'bottom'}
-            outlineWidth={radius * 0.03}
-            outlineColor="#000000"
-          >
-            {name.toUpperCase()}
-          </Text>
-        </Billboard>
-      )}
+
     </group>
   );
 }
@@ -308,6 +289,7 @@ export function MoonSystem({
 }: MoonSystemProps) {
   const moonIds = PLANET_MOONS[parentId] ?? [];
   const hasMoons = moonIds.length > 0;
+  const showOrbits = useExperienceStore(state => state.hudVisible && state.orbitsVisible);
 
   const parentConfig = getPlanetConfig(parentId);
 
@@ -316,7 +298,7 @@ export function MoonSystem({
   return (
     <group position={parentPosition}>
       {/* 1. Orbit Lines */}
-      {moonIds.map((moonId) => {
+      {showOrbits && moonIds.map((moonId) => {
         return <MoonOrbitLine
           key={`orbit-${moonId}`}
           moonId={moonId}
@@ -377,7 +359,7 @@ function MoonOrbitLine({ moonId, parentId, parentClass, viewMode }: { moonId: st
         points={finalPoints}
         color="#88aaff"
         fadeMode="ring"
-        opacity={0.4}
+        opacity={0.105}
       />
     );
   }
@@ -400,7 +382,7 @@ function MoonOrbitLine({ moonId, parentId, parentClass, viewMode }: { moonId: st
       points={fallbackPoints}
       color="#88aaff"
       fadeMode="ring"
-      opacity={0.28}
+      opacity={0.09}
     />
   );
 }

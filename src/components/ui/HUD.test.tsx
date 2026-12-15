@@ -9,9 +9,10 @@ vi.mock('next/config', () => ({
 global.config = global.config || {};
 
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { clockRuntime } from '@/lib/time/clockRuntime';
 import { buildTrajectorySegments, type TrajectorySegment } from '@/lib/trajectoryEngine';
+import { useExperienceStore } from '@/store/experienceStore';
 import { HUD } from './HUD';
 
 vi.mock('zustand/react/shallow', () => ({
@@ -34,6 +35,8 @@ const { solarState } = vi.hoisted(() => {
       setCurrentDate: vi.fn(),
       setSelectedPlanet: vi.fn(),
       setTravelTarget: vi.fn(),
+      resetTravel: vi.fn(),
+      setViewMode: vi.fn(),
       advanceTime: vi.fn(),
     },
   };
@@ -77,27 +80,12 @@ vi.mock('./AstronomerModal', () => ({ AstronomerModal: () => <div data-testid="a
 vi.mock('./AuthModal', () => ({ AuthModal: () => <div data-testid="auth-modal" /> }));
 vi.mock('./FavoritesModal', () => ({ FavoritesModal: () => <div data-testid="favorites-modal" /> }));
 
-// Mock icons
-vi.mock('lucide-react', () => ({
-  ChevronLeft: () => <div data-testid="chevron-left" />,
-  ChevronRight: () => <div data-testid="chevron-right" />,
-  Heart: () => <div data-testid="heart" />,
-  Telescope: () => <div data-testid="telescope" />,
-  Calendar: () => <div data-testid="calendar" />,
-  Clock: () => <div data-testid="clock" />,
-  Play: () => <div data-testid="play" />,
-  Pause: () => <div data-testid="pause" />,
-  FastForward: () => <div data-testid="fast-forward" />,
-  Rewind: () => <div data-testid="rewind" />,
-  RotateCcw: () => <div data-testid="rotate-ccw" />,
-  Menu: () => <div data-testid="menu" />,
-  LogOut: () => <div data-testid="logout" />,
-  User: () => <div data-testid="user" />,
-}));
+
 
 describe('HUD', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useExperienceStore.setState(useExperienceStore.getInitialState());
     window.innerWidth = 1024;
     mockUIState.isFavoritesOpen = false;
     mockUIState.isAuthModalOpen = false;
@@ -105,21 +93,21 @@ describe('HUD', () => {
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
   });
 
-  it('toggles minimize state when clicking the control tab', () => {
+  it('toggles orbit guides and hides the HUD without switching perspectives', () => {
     render(<HUD />);
-
-    const toggleButton = screen.getByTitle('Hide panel');
-    expect(toggleButton).toBeInTheDocument();
-    expect(screen.getByTestId('chevron-right')).toBeInTheDocument();
-
-    fireEvent.click(toggleButton);
-
-    expect(screen.getByTitle('Show panel')).toBeInTheDocument();
-    expect(screen.getByTestId('chevron-left')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTitle('Show panel'));
-
-    expect(screen.getByTitle('Hide panel')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cinema|Atlas|Voo|Próximo planeta/ })).toBeNull();
+    const names = screen.getByRole('button', { name: 'Nomes' });
+    expect(names).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(names);
+    expect(useExperienceStore.getState().namesVisible).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Órbitas' }));
+    expect(useExperienceStore.getState().orbitsVisible).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Ocultar interface' }));
+    expect(screen.queryByRole('button', { name: 'Órbitas' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar interface' }));
+    expect(screen.getByRole('button', { name: 'Órbitas' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Nomes' })).toHaveAttribute('aria-pressed', 'true');
+    expect(solarState.toggleViewMode).not.toHaveBeenCalled();
   });
 
   it('mounts each optional dialog only after its first open request', async () => {
@@ -140,13 +128,19 @@ describe('HUD', () => {
 
     mockUIState.isAuthModalOpen = false;
     rerender(<HUD />);
+    fireEvent.click(screen.getByRole('button', { name: 'Detalhes de Terra' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ask astronomer' }));
     expect(await screen.findByTestId('astronomer-modal')).toBeInTheDocument();
   });
 
-  it('renders PlanetInfo by default when a planet is selected', () => {
+  it('shows the selected body and opens its details on request', () => {
     render(<HUD />);
+    expect(screen.getByRole('heading', { name: 'Terra' })).toBeInTheDocument();
+    expect(screen.queryByTestId('planet-info')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Detalhes de Terra' }));
     expect(screen.getByTestId('planet-info')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar detalhes' }));
+    expect(screen.queryByTestId('planet-info')).toBeNull();
   });
 
   it.each([390, 1024])('shows the degraded data notice and clears it after recovery at width %i', (width) => {
@@ -177,28 +171,38 @@ describe('HUD', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('reopens the minimized drawer when a different planet is selected', async () => {
-    const { rerender } = render(<HUD />);
-    fireEvent.click(screen.getByTitle('Hide panel'));
-    expect(screen.getByTitle('Show panel')).toBeInTheDocument();
+  it('only travels after an explicit request from the selection panel', () => {
+    const timestamp = '2050-01-02T00:00:00.000Z';
+    clockRuntime.setTimeMs(Date.parse(timestamp));
+    const position = { x: 100_000, y: 0, z: 0 };
+    solarState.masterTrajectorySegments = { '399': buildTrajectorySegments([{ timestamp, position }], '399') };
+    render(<HUD />);
+    expect(solarState.setTravelTarget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Viajar' }));
+    expect(solarState.setTravelTarget).toHaveBeenCalledWith(position, expect.any(Number));
+  });
 
+  it('renders the selection after a change and keeps zoom independent', () => {
+    const { rerender } = render(<HUD />);
     solarState.selectedPlanet = { bodyId: '499', englishName: 'Mars' };
     rerender(<HUD />);
-
-    await waitFor(() => expect(screen.getByTitle('Hide panel')).toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: 'Marte' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Aproximar' }));
+    expect(useExperienceStore.getState().zoomFactor).toBeGreaterThan(1);
+    expect(solarState.setSelectedPlanet).not.toHaveBeenCalled();
   });
 
   it('expands the mobile panel from the planetary preview without mission controls', () => {
     window.innerWidth = 390;
     solarState.selectedPlanet = null;
     const { rerender } = render(<HUD />);
-    expect(screen.getByText('Tap to explore')).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).toBeNull();
 
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
     rerender(<HUD />);
-    fireEvent.click(screen.getByText('Earth'));
+    fireEvent.click(screen.getByRole('button', { name: 'Detalhes de Terra' }));
 
-    expect(screen.queryByText('Tap to explore')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sistema Solar', { selector: 'h1' })).not.toBeInTheDocument();
     expect(screen.getByTestId('planet-info')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /mission/i })).not.toBeInTheDocument();
   });

@@ -7,13 +7,14 @@
 "use client";
 
 import { useRef, useEffect, useCallback } from "react";
+import { useExperienceStore } from '@/store/experienceStore';
 import { useThree, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useSolarStore } from "@/store/solarStore";
 import { getMoonOrbitScale, KM_TO_UNIT, type ViewMode } from "@/lib/scales";
 import { getPlanetConfig, PLANET_MOONS } from "@/lib/textureConfig";
 import { isRenderOriginNearTarget } from "@/lib/renderFrame";
-import { CAMERA_CONFIG, getBodyCameraFraming } from "@/lib/cameraConfig";
+import { CAMERA_CONFIG, getBodyCameraFraming, overviewPosition } from "@/lib/cameraConfig";
 import { FRAME_PRIORITIES } from "@/lib/framePriorities";
 import { createTemporalLookupCache, type TemporalLookupCache } from "@/lib/temporalLookup";
 import { clockRuntime } from "@/lib/time/clockRuntime";
@@ -145,6 +146,7 @@ function enforceControlsTarget(controls: unknown, target: THREE.Vector3) {
 
 export function useCameraAnimation(): UseCameraAnimationReturn {
   const { camera, controls } = useThree();
+  const commands = useRef(useExperienceStore.getState());
 
   const pool = useRef({
     v1: new THREE.Vector3(),
@@ -236,6 +238,24 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
       orbitTarget.set(0, 0, 0);
     }
 
+    const command = useExperienceStore.getState();
+    const reset = command.resetVersion !== commands.current.resetVersion;
+    if (reset && camera instanceof THREE.PerspectiveCamera) {
+      zoomRef.current = null;
+      camera.position.set(...overviewPosition(camera.aspect, camera.fov));
+      orbitTarget.set(0, 0, 0);
+      camera.lookAt(orbitTarget);
+    } else if (command.zoomVersion !== commands.current.zoomVersion) {
+      const distance = Math.max(camera.position.distanceTo(orbitTarget), CAMERA_CONFIG.MIN_FOCUS_OFFSET);
+      const next = (zoomRef.current?.to ?? distance) / command.zoomFactor;
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      zoomRef.current = {
+        start: performance.now(), from: distance,
+        duration: reducedMotion ? 1 : command.zoomFactor > 2 ? 720 : 230,
+        to: THREE.MathUtils.clamp(next, framing?.minDistance ?? CAMERA_CONFIG.MIN_FOCUS_OFFSET, CAMERA_CONFIG.MAX_DISTANCE),
+      };
+    }
+    commands.current = command;
     const zoom = zoomRef.current;
     if (zoom) {
       const progress = THREE.MathUtils.clamp((performance.now() - zoom.start) / zoom.duration, 0, 1);
@@ -278,7 +298,7 @@ export function useCameraAnimation(): UseCameraAnimationReturn {
       Math.pow(targetPositionKm.z - currentOrigin.z, 2)
     );
 
-    const durationMs = Math.max(1000, Math.min(4000, Math.log10(distanceKm + 1) * 1000));
+    const durationMs = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : Math.max(1000, Math.min(4000, Math.log10(distanceKm + 1) * 1000));
     const nowMs = performance.now();
     solarStore.startOriginTravel(targetPositionKm, durationMs, nowMs, targetId ?? null);
 

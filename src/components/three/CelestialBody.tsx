@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree, useLoader } from "@react-three/fiber";
-import { Text, Billboard } from "@react-three/drei";
 import type { Mesh } from "three";
 import * as THREE from "three";
 import "../../app/globals.css";
@@ -17,6 +16,8 @@ import { clockRuntime } from "@/lib/time/clockRuntime";
 import { bodySelectionData } from '@/lib/bodyPresentation';
 import { resolvePlanetFrame } from "@/lib/simulation/frameResolvers";
 import { FRAME_PRIORITIES } from '@/lib/framePriorities';
+import { useExperienceStore } from '@/store/experienceStore';
+import { PlanetAtmosphere, PlanetSurface, SaturnRings } from './PlanetSurface';
 
 // --- Types ---
 
@@ -25,6 +26,7 @@ interface CelestialBodyProps {
   englishName: string;
   bodyId: string;
   position: [number, number, number];
+  sunPositionKm?: THREE.Vector3Like;
   trajectory?: EphemerisTrajectory[];
   radius: number;
   textureUrl: string;
@@ -41,10 +43,7 @@ interface CelestialBodyProps {
 // --- Constants ---
 
 const DEFAULT_ROTATION_SPEED = 0.002;
-const LABEL_COLOR = "#a3cffe";
-const MIN_FONT_SIZE = 2;
-const MAX_FONT_SIZE = 100;
-const THROTTLE_FRAMES = 10;
+
 
 import { SPHERE_HIGH, SPHERE_MID, SPHERE_LOW, HITBOX_SPHERE } from '@/lib/geometryPool';
 
@@ -55,13 +54,14 @@ import { SingletonKTX2Loader, getSharedKTX2Loader } from "@/lib/SingletonKTX2Loa
 
 import { markEssentialTextureReady } from '@/lib/textureReadiness';
 import { useQualityTier } from '@/contexts/QualityTierContext';
+import { useLocator } from './BodyLocators';
 import type { TextureTier } from '@/lib/textureConfig';
 import { useTexturePromotion } from '@/hooks/useTexturePromotion';
 
 export function CelestialBody({
-  englishName,
   bodyId,
   position: initialPosition,
+  sunPositionKm,
   trajectory,
   radius,
   textureUrl,
@@ -78,6 +78,9 @@ export function CelestialBody({
   const groupRef = useRef<THREE.Group>(null);
   const gl = useThree((state) => state.gl);
   const { tier } = useQualityTier();
+  const focused = useSolarStore(state => state.cameraFocusBodyId === bodyId);
+  const hudVisible = useExperienceStore(state => state.hudVisible);
+  const sunlight = useMemo(() => new THREE.Vector3(1, 0, 0), []);
 
   // KTX2 VRAM Optimized Loader
   const texture = useLoader(SingletonKTX2Loader as unknown as typeof THREE.Loader, textureUrl, () => {
@@ -86,15 +89,12 @@ export function CelestialBody({
   useEffect(() => markEssentialTextureReady(bodyId), [bodyId]);
   const promotedTexture = useTexturePromotion(meshRef, textureUrl, tier as TextureTier);
 
-
-  const labelRef = useRef<THREE.Object3D | null>(null);
+  const hitbox = useRef<THREE.Mesh>(null);
   const [isHovered, setIsHovered] = useState(false);
-  const { camera } = useThree();
+  useLocator(bodyId, meshRef, hitbox);
 
-  const tempVec = useRef(new THREE.Vector3());
   const absPositionKmRef = useRef(new THREE.Vector3());
   const lookupCacheRef = useRef(createTemporalLookupCache());
-  const frameCountRef = useRef(0);
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const setHoveredPlanetId = useSolarStore(state => state.setHoveredPlanetId);
@@ -120,10 +120,10 @@ export function CelestialBody({
 
   // Selection of shared geometry based on requested segments
   const sharedGeometry = useMemo(() => {
-    if (segments >= 64) return SPHERE_HIGH;
+    if (focused || segments >= 64) return SPHERE_HIGH;
     if (segments >= 32) return SPHERE_MID;
     return SPHERE_LOW;
-  }, [segments]);
+  }, [segments, focused]);
 
   // Animation loop
   useFrame((state) => {
@@ -162,6 +162,10 @@ export function CelestialBody({
           KM_TO_UNIT
         );
       }
+
+      // Absolute coordinates cancel the moving render origin, even during travel.
+      sunlight.set(sunPositionKm?.x ?? 0, sunPositionKm?.y ?? 0, sunPositionKm?.z ?? 0)
+        .sub(absPositionKmRef.current).normalize();
     }
 
     // 2. Planet rotation (Absolute orientation + Optional didactic spin)
@@ -182,40 +186,6 @@ export function CelestialBody({
 
         meshRef.current.rotation.y = baseRotation + visualSpin;
       }
-    }
-
-    // 3. Throttled calculations for UI/Labels
-    frameCountRef.current++;
-
-    // Calculate squared distance (no sqrt, faster) for adaptive throttling
-    const currentPos = groupRef.current?.position || tempVec.current.set(initialPosition[0], initialPosition[1], initialPosition[2]);
-    const distanceSq = camera.position.distanceToSquared(currentPos);
-
-    // Adaptive throttling: planets further away update labels/markers less frequently
-    const throttleInterval = frameCountRef.current < 100
-      ? THROTTLE_FRAMES
-      : Math.min(30, THROTTLE_FRAMES + Math.floor(distanceSq / 40000));
-
-    if (frameCountRef.current % throttleInterval !== 0) return;
-
-    // Real distance needed for label size and marker opacity (calculated only when throttled)
-    const distance = Math.sqrt(distanceSq);
-
-    // --- Adaptive Label Font Size (via scale to avoid re-renders) ---
-    if (labelRef.current) {
-      let newFontSize: number;
-      if (distance < 100) {
-        newFontSize = 0.5 + (distance / 100) * 1;
-      } else if (distance < 6000) {
-        newFontSize = 1.5 + ((distance - 100) / 700) * 6.5;
-      } else {
-        newFontSize = 8 + Math.min(192, ((distance - 6000) / 4200) * 192);
-      }
-      newFontSize = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, newFontSize));
-      
-      // Fixed base fontSize is 10, so we use scale to reach newFontSize
-      const s = newFontSize / 10;
-      labelRef.current.scale.set(s, s, s);
     }
   }, FRAME_PRIORITIES.BODIES);
 
@@ -255,12 +225,6 @@ export function CelestialBody({
   const ringInnerRadius = radius * 1.15;
   const ringOuterRadius = radius * 1.25;
 
-  // Label color changes on hover
-  const labelColor = isHovered ? "#ffffff" : LABEL_COLOR;
-  // Label position: above planet when hovered, below otherwise
-  const labelYPosition = isHovered ? radius * 1.5 : -radius * 1.5;
-  const labelAnchorY = isHovered ? "bottom" : "top";
-
   return (
     <group name={bodyId} ref={groupRef}>
       {/* Invisible hitbox for interaction - always large enough to click */}
@@ -269,13 +233,14 @@ export function CelestialBody({
         onDoubleClick={handleDoubleClick}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
+        ref={hitbox}
         renderOrder={-1}
         userData={bodySelectionData(bodyId, 'hitbox')}
         geometry={HITBOX_SPHERE}
         scale={hitboxRadius}
         dispose={null}
       >
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <meshBasicMaterial visible={false} />
       </mesh>
 
       {/* Axial tilt is applied around scene X because the canonical scene frame is
@@ -293,17 +258,21 @@ export function CelestialBody({
           scale={radius}
           dispose={null}
         >
-          <meshStandardMaterial
+          <PlanetSurface
+            bodyId={bodyId}
             map={promotedTexture ?? texture}
-            emissive={0x333333}
-            emissiveIntensity={0.05}
+            sunlight={sunlight}
+            axialTilt={axialTilt}
+            detailed={focused}
+            tier={tier}
           />
         </mesh>
-        {/* Future Rings will go here to stay tilted with planet */}
+        {bodyId === '699' && <SaturnRings radius={radius} sunlight={sunlight} tier={tier} />}
+        {focused && <PlanetAtmosphere bodyId={bodyId} radius={radius} sunlight={sunlight} />}
       </group>
 
       {/* Hover Ring - white elliptical border around planet */}
-      {isHovered && (
+      {isHovered && !focused && hudVisible && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <ringGeometry args={[ringInnerRadius, ringOuterRadius, 64]} />
           <meshBasicMaterial
@@ -315,25 +284,6 @@ export function CelestialBody({
         </mesh>
       )}
 
-
-      {/* 3D Text Label - white and above planet on hover */}
-      <Billboard follow lockX={false} lockY={false} lockZ={false}>
-        <Text
-          ref={labelRef}
-          userData={bodySelectionData(bodyId, 'label')}
-          position={[0, labelYPosition, 0]}
-          fontSize={10}
-          color={labelColor}
-          anchorX="center"
-          anchorY={labelAnchorY as "top" | "bottom"}
-          outlineWidth={0.4}
-          outlineColor="#000000"
-          onClick={handleClick}
-          onDoubleClick={handleDoubleClick}
-        >
-          {englishName.toUpperCase()}
-        </Text>
-      </Billboard>
       {children}
     </group>
   );

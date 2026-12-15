@@ -4,6 +4,8 @@ import textureLock from "./assets/textures.lock.json";
 import exploreEphemeris from "./public/ephemeris/manifest.json";
 
 const nextConfig: NextConfig = {
+  // All four corners of the full-screen simulator contain navigation controls.
+  devIndicators: false,
   allowedDevOrigins: ["192.168.1.3"],
   async headers() {
     const immutableAssets = [

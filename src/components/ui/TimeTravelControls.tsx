@@ -1,56 +1,26 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { 
-  Play, 
-  Pause, 
-  Calendar,
-  RotateCcw,
-  Rewind,
-  FastForward
-} from 'lucide-react';
-import { useSolarStore } from '@/store/solarStore';
+import { useState } from 'react';
+import { CalendarDays, FastForward, Pause, Play, Rewind, RotateCcw, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { cn } from '@/lib/utils';
 import { useDisplayTime } from '@/hooks/useDisplayTime';
+import { useSolarStore } from '@/store/solarStore';
+import styles from './HUD.module.css';
 
-const PLAYBACK_SPEED_OPTIONS = [
-  { label: '1x', value: 60, description: '1 min/s' },
-  { label: '10x', value: 600, description: '10 min/s' },
-  { label: '60x', value: 3600, description: '1 h/s' },
-  { label: '360x', value: 21600, description: '6 h/s' },
-  { label: '1440x', value: 86400, description: '1 day/s' },
+const speeds = [
+  [60, '1 min/s'], [600, '10 min/s'], [3600, '1 h/s'], [21600, '6 h/s'], [86400, '1 dia/s'],
 ] as const;
 
-/**
- * ClockDisplay - Phase 2 compliant.
- *
- * Reads the throttled display-time snapshot (500ms cadence) via useDisplayTime()
- * instead of subscribing directly to the high-frequency currentTime store field.
- * This prevents the parent React subtree from re-rendering at 60 FPS during
- * active playback.
- */
+// Only the timestamp needs updates while simulation time is running.
 function ClockDisplay() {
-  const displayTime = useDisplayTime(500);
-  const utc = new Date(displayTime);
-  const stamp = [utc.getUTCFullYear(), String(utc.getUTCMonth() + 1).padStart(2, '0'), String(utc.getUTCDate()).padStart(2, '0')].join('-')
-    + ` ${String(utc.getUTCHours()).padStart(2, '0')}:${String(utc.getUTCMinutes()).padStart(2, '0')} UTC`;
-
-  return (
-    <time className="font-mono text-sm tracking-wider" dateTime={utc.toISOString()}>{stamp}</time>
-  );
+  const iso = useDisplayTime(500).toISOString();
+  return <time dateTime={iso}>{iso.slice(0, 16).replace('T', ' ')} UTC</time>;
 }
 
 export function TimeTravelControls() {
-  const { 
-    currentDate,
-    isPlaying, 
-    timeMultiplier,
-    togglePlaybackIntent,
-    stepByMsIntent,
-    jumpToDateUtcIntent,
-    resetToAnchorIntent,
-    setTimeMultiplier,
+  const {
+    currentDate, isPlaying, timeMultiplier, togglePlaybackIntent, stepByMsIntent,
+    jumpToDateUtcIntent, resetToAnchorIntent, setTimeMultiplier,
   } = useSolarStore(useShallow(s => ({
     currentDate: s.currentDate,
     isPlaying: s.isPlaying,
@@ -61,139 +31,57 @@ export function TimeTravelControls() {
     resetToAnchorIntent: s.resetToAnchorIntent,
     setTimeMultiplier: s.setTimeMultiplier,
   })));
-
-  const [localDate, setLocalDate] = useState(currentDate);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      setLocalDate(currentDate);
-    }, 0);
-
-    return () => clearTimeout(timeoutId);
-  }, [currentDate]);
-
-  const togglePlay = () => togglePlaybackIntent();
-
-  const stepTime = (minutes: number) => {
-    stepByMsIntent(minutes * 60000);
-  };
-
-  const handleDateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    jumpToDateUtcIntent(localDate);
-  };
-
-  const resetTime = () => {
-    resetToAnchorIntent();
-  };
+  const [editing, setEditing] = useState(false);
+  const playbackLabel = isPlaying ? 'Pausar' : 'Reproduzir';
 
   return (
-    <div 
-      className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-3 w-[95%] max-w-md"
-      // Stop events from propagating to the 3D OrbitControls (prevent zoom/pan/rotate on HUD)
-      onPointerDown={(e) => e.stopPropagation()}
-      onPointerMove={(e) => e.stopPropagation()}
-      onPointerUp={(e) => e.stopPropagation()}
-      onWheel={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      onTouchMove={(e) => e.stopPropagation()}
-    >
-      {/* Date Display */}
-      <div className="glass-panel px-4 py-2 flex items-center gap-4 text-white/90 animate-in fade-in slide-in-from-bottom-4 relative group">
-        <div className="flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-blue-400" />
-          <ClockDisplay />
-        </div>
-
-        <div className="h-4 w-[1px] bg-white/10" />
-
-        <button
-          onClick={resetTime}
-          className="px-2 py-0.5 rounded text-[10px] font-bold uppercase transition-all flex items-center gap-1 bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/80"
-        >
-          Now
+    <>
+      <div className={styles.playback}>
+        <button title={playbackLabel} aria-label={playbackLabel} onClick={() => togglePlaybackIntent()}>
+          {isPlaying ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
-      </div>
-
-      {/* Main Controls Panel */}
-      <div className="glass-panel p-2 flex items-center justify-between w-full shadow-2xl border-white/20 gap-2">
-        <button
-          onClick={() => stepTime(-15)}
-          className="p-3 hover:bg-white/10 rounded-lg transition-colors text-white/40 hover:text-white/80 shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center"
-          title="Back 15m"
-        >
-          <Rewind className="w-5 h-5 fill-current" />
-        </button>
-
-        <button
-          onClick={togglePlay}
-          className={cn(
-            "p-3 rounded-full transition-all group active:scale-95 shrink-0 min-w-[48px] min-h-[48px] flex items-center justify-center",
-            isPlaying ? "bg-amber-500/20 text-amber-400" : "bg-blue-500/20 text-blue-400"
-          )}
-        >
-          {isPlaying ? (
-            <Pause className="w-6 h-6 fill-current" />
-          ) : (
-            <Play className="w-6 h-6 fill-current translate-x-0.5" />
-          )}
-        </button>
-
-        <button
-          onClick={() => stepTime(15)}
-          className="p-3 hover:bg-white/10 rounded-lg transition-colors text-white/40 hover:text-white/80 shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center"
-          title="Forward 15m"
-        >
-          <FastForward className="w-5 h-5 fill-current" />
-        </button>
-
-        <div className="h-8 w-[1px] bg-white/10 shrink-0" />
-
-        <label className="sr-only" htmlFor="time-multiplier-select">
-          Playback speed
-        </label>
         <select
-          id="time-multiplier-select"
+          aria-label="Velocidade da simulação"
           value={timeMultiplier}
-          onChange={(e) => setTimeMultiplier(Number(e.target.value))}
-          className="bg-black/40 border border-white/10 rounded px-2 py-2 text-xs font-mono outline-none focus:border-blue-500/50 transition-colors text-white min-w-[84px] shrink-0"
-          title="Playback speed"
+          onChange={e => setTimeMultiplier(Number(e.target.value))}
         >
-          {PLAYBACK_SPEED_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label} - {option.description}
-            </option>
-          ))}
+          {speeds.map(([speed, label]) => <option key={speed} value={speed}>{label}</option>)}
         </select>
-
-        <form onSubmit={handleDateSubmit} className="flex flex-1 items-center justify-between gap-2 overflow-hidden">
-          <label className="sr-only" htmlFor="simulation-date">Simulation date (UTC)</label>
-          <input
-            id="simulation-date"
-            type="date"
-            value={localDate}
-            onChange={(e) => setLocalDate(e.target.value)}
-            // text-base (16px) is required on mobile to avoid zoom on iOS.
-            className="bg-black/40 border border-white/10 rounded px-2 py-2 text-base md:text-sm font-mono outline-none focus:border-blue-500/50 transition-colors w-full min-w-[120px]"
-          />
-          <button 
-            type="submit"
-            className="text-xs uppercase font-bold tracking-widest text-blue-400 hover:text-white transition-colors px-3 py-2 shrink-0 min-h-[44px]"
-          >
-            Jump
-          </button>
-        </form>
-
-        <div className="h-8 w-[1px] bg-white/10 shrink-0" />
-
-        <button
-          onClick={resetTime}
-          className="p-3 hover:bg-white/10 rounded-lg transition-colors text-white/40 hover:text-white/80 shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center"
-          title="Reset to Today"
-        >
-          <RotateCcw className="w-5 h-5" />
-        </button>
       </div>
-    </div>
+
+      <div className={styles.clock} onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}>
+        <button title="Voltar 15 min" aria-label="Voltar 15 min" onClick={() => stepByMsIntent(-900000)}>
+          <Rewind />
+        </button>
+        <button
+          onClick={() => setEditing(!editing)} aria-expanded={editing}
+          title="Alterar data" aria-label="Alterar data"
+        >
+          <CalendarDays />
+          <ClockDisplay />
+        </button>
+        <button title="Avançar 15 min" aria-label="Avançar 15 min" onClick={() => stepByMsIntent(900000)}>
+          <FastForward />
+        </button>
+
+        {editing && (
+          <form className={styles.calendar} onSubmit={e => {
+            e.preventDefault();
+            const date = new FormData(e.currentTarget).get('simulationDate');
+            if (typeof date === 'string') jumpToDateUtcIntent(date);
+            setEditing(false);
+          }}>
+            <label htmlFor="simulation-date">Data da simulação (UTC)</label>
+            <button type="button" aria-label="Fechar calendário" onClick={() => setEditing(false)}><X /></button>
+            <input id="simulation-date" name="simulationDate" type="date" defaultValue={currentDate} required />
+            <button type="submit">Ir</button>
+            <button type="button" onClick={() => {
+              resetToAnchorIntent();
+              setEditing(false);
+            }}><RotateCcw /> Agora</button>
+          </form>
+        )}
+      </div>
+    </>
   );
 }

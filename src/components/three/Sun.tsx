@@ -1,5 +1,7 @@
 'use client';
 
+import { useLocator } from './BodyLocators';
+import { FRAME_PRIORITIES } from '@/lib/framePriorities';
 import { useEffect, useRef } from 'react';
 import { useFrame, useThree, useLoader } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -28,6 +30,7 @@ export function Sun({
   absolutePositionKm = { x: 0, y: 0, z: 0 },
 }: SunProps) {
   const meshRef = useRef<THREE.Mesh>(null);
+  useLocator(SUN_BODY_ID, meshRef);
   const groupRef = useRef<THREE.Group>(null);
   const { tier } = useQualityTier();
   const gl = useThree((state) => state.gl);
@@ -55,7 +58,7 @@ export function Sun({
 
     meshRef.current.scale.setScalar(smoothScale);
     meshRef.current.rotation.y += 0.0005;
-  });
+  }, FRAME_PRIORITIES.BODIES);
 
   return (
     <group ref={groupRef}>

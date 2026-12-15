@@ -1,0 +1,10 @@
+Earth cloud and night textures by Solar System Scope, CC BY 4.0.
+https://www.solarsystemscope.com/textures/
+https://creativecommons.org/licenses/by/4.0/
+
+clouds.jpg — https://www.solarsystemscope.com/textures/download/2k_earth_clouds.jpg
+nightmap.jpg — https://www.solarsystemscope.com/textures/download/2k_earth_nightmap.jpg
+
+Original JPEGs renamed for local use. Lighting and blending are applied at render time.
+
+saturn-ring.png — RGBA conversion of saturn_ring_high.ktx2 from textures-2026-11-04.1. Original per-file provenance uncertain, see assets/provenance.json.

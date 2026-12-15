@@ -8,6 +8,7 @@ import { useLoadingProgress } from '@/hooks/useLoadingProgress';
 import { useWebGLError } from '@/hooks/useWebGLError';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorOverlay } from '@/components/ui/ErrorOverlay';
+import { useExperienceNavigation } from '@/hooks/useExperienceNavigation';
 import { HUD } from '@/components/ui/HUD';
 import { useSessionMerge } from '@/hooks/useSessionMerge';
 import type { EphemerisData } from '@/lib/types';
@@ -100,6 +101,8 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
 
   const showLoadingScreen = loadingProgress.stage !== 'ready' && !showErrorOverlay;
   const showSceneControls = !showLoadingScreen && !showErrorOverlay;
+
+  useExperienceNavigation(showSceneControls);
 
   return (
     <>
