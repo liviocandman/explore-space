@@ -15,11 +15,14 @@ function finiteVector(vector?: EphemerisPosition): boolean {
 
 /** Use the same gap and cadence rules that drive the scene and its telemetry. */
 export function prepareCoveredPlanets(response?: EphemerisResponse): CoveredPlanets | null {
-  if (response?.meta?.source !== 'SPICE_KERNELS' && response?.meta?.source !== 'CACHE_HIT') return null;
+  const mixed = response?.meta?.source === 'SPICE_AND_FALLBACK';
+  if (!mixed && response?.meta?.source !== 'SPICE_KERNELS' && response?.meta?.source !== 'CACHE_HIT') return null;
+  if (!response) return null;
   if (!Array.isArray(response.data) || response.data.length !== BASELINE_PLANET_IDS.length + 1) return null;
   if (!response.data.every(body => typeof body?.name === 'string' && body.name.length > 0 &&
-    finiteVector(body.position) && !body.referenceCenter && !body.additionalTrajectories?.length &&
-    Array.isArray(body.trajectory) && body.trajectory.every(point =>
+    finiteVector(body.position) && (body.referenceCenter == null ||
+      (mixed && body.referenceCenter === 'system_barycenter')) && !body.additionalTrajectories?.length &&
+    Array.isArray(body.trajectory) && body.trajectory.length > 0 && body.trajectory.every(point =>
       typeof point?.timestamp === 'string' && Number.isFinite(Date.parse(point.timestamp)) &&
       finiteVector(point.position) && finiteVector(point.velocity)))) return null;
   const bodies = new Map(response.data.map(body => [body.bodyId, body]));
@@ -32,7 +35,7 @@ export function prepareCoveredPlanets(response?: EphemerisResponse): CoveredPlan
   for (const id of BASELINE_PLANET_IDS) {
     const body = bodies.get(id);
     if (!body?.trajectory || body.trajectory.length < 2) return null;
-    const parts = buildTrajectorySegments(body.trajectory, id);
+    const parts = buildTrajectorySegments(body.trajectory, id, body.referenceCenter ?? undefined);
     if (parts.length !== 1) return null;
     start = Math.max(start, parts[0].startTimeMs);
     end = Math.min(end, parts[0].endTimeMs);

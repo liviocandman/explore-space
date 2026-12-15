@@ -80,7 +80,7 @@ export function HomePage({ initialFullOrbits, initialTrajectoryData = [] }: Home
 
   useEffect(() => {
     if (!isFallback) toast.dismiss('degraded-ephemeris');
-    if (isLoading || !source) return;
+    if (isLoading || ephemerisData.length === 0) return;
 
     if (isFallback) {
       toast.warning('Dados degradados', {

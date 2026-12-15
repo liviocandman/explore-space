@@ -61,6 +61,7 @@ interface FetchEphemerisParams {
   spanDays: number;
   timeoutMs: number;
   force?: boolean;
+  coverBaseDate: boolean;
   signal?: AbortSignal;
   orbitReady?: boolean;
   orbitProfile?: OrbitLineProfile;
@@ -151,6 +152,7 @@ async function fetchEphemeris({
   spanDays,
   timeoutMs,
   force = false,
+  coverBaseDate,
   signal,
   orbitReady,
   orbitProfile,
@@ -207,7 +209,7 @@ async function fetchEphemeris({
       throw new EphemerisFetchError(
         "VALIDATION_ERROR",
         "Invalid API response format: missing data or source",
-        false,
+        coverBaseDate,
       );
     }
 
@@ -217,7 +219,7 @@ async function fetchEphemeris({
       throw new EphemerisFetchError(
         "VALIDATION_ERROR",
         "No valid ephemeris data received",
-        false,
+        coverBaseDate,
       );
     }
 
@@ -272,6 +274,11 @@ async function fetchEphemeris({
   }
 }
 
+function activeTimeMs() {
+  return clockRuntime.isInitialized()
+    ? clockRuntime.getTimeMs() : useSolarStore.getState().currentTime.getTime();
+}
+
 // --- Hook ---
 
 export function useEphemeris(options: UseEphemerisOptions = {}) {
@@ -289,22 +296,27 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
 
   // The planetary API's date is the inclusive END of its UTC window. End
   // tomorrow so today's afternoon and evening can replace the local samples.
-  const date = coverBaseDate
-    ? new Date(Date.parse(baseDate) + TRAJECTORY_DAY_MS).toISOString().slice(0, 10)
-    : baseDate;
+  const baseEnd = Date.parse(baseDate) + TRAJECTORY_DAY_MS;
+  const date = useSolarStore(({ currentTime }) => {
+    if (!coverBaseDate) return baseDate;
+    const ms = currentTime.getTime();
+    const end = ms > baseEnd || ms < baseEnd - spanDays * TRAJECTORY_DAY_MS
+      ? ms + TRAJECTORY_DAY_MS : baseEnd;
+    return new Date(end).toISOString().slice(0, 10);
+  });
   const queryClient = useQueryClient();
   const [showFallback, setShowFallback] = useState(false);
   const [previous, setPrevious] = useState<EphemerisResponse>();
-  const queryKey = ["ephemeris", date, spanDays, orbitReady, orbitProfile, orbitLineOnly];
+  const queryKey = ["ephemeris", date, spanDays, orbitReady, orbitProfile, orbitLineOnly, coverBaseDate];
   async function request(signal: AbortSignal, force = false) {
     if (coverBaseDate && document.hidden) {
       await waitForVisibility(signal);
       signal.throwIfAborted();
     }
     const response = await fetchEphemeris({
-      date, spanDays, timeoutMs, orbitReady, orbitProfile, orbitLineOnly, signal, force,
+      date, spanDays, timeoutMs, orbitReady, orbitProfile, orbitLineOnly, signal, force, coverBaseDate,
     });
-    if (coverBaseDate && (response.meta.requestedDate !== date || isFallbackSource(response.meta.source))) {
+    if (coverBaseDate && (response.meta.requestedDate !== date || !coversInstant(prepareCoveredPlanets(response), activeTimeMs()))) {
       throw new EphemerisFetchError("VALIDATION_ERROR", "Awaiting SPICE data for the requested date", true);
     }
     return response;
@@ -330,17 +342,28 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
   });
 
   const current = query.isPlaceholderData ? undefined : query.data;
-  // Keep the last mounted scene even if a new date ends in a terminal error.
-  if (current && current !== previous) setPrevious(current);
-  const displayed = current ?? previous;
-  const data = useMemo(() => {
-    if (!coverBaseDate || !displayed) return displayed?.data;
-    const window = prepareCoveredPlanets(displayed);
-    const ms = clockRuntime.isInitialized()
-      ? clockRuntime.getTimeMs() : useSolarStore.getState().currentTime.getTime();
-    // Outside coverage retain the supplied sample and its original timestamp.
-    return window && coversInstant(window, ms) ? sampleCoveredPlanets(window, ms) : displayed.data;
-  }, [coverBaseDate, displayed]);
+  const candidate = current ?? previous;
+  const window = useMemo(() => coverBaseDate ? prepareCoveredPlanets(candidate) : null,
+    [coverBaseDate, candidate]);
+  const covered = useSolarStore(({ currentTime }) =>
+    !coverBaseDate || coversInstant(window, currentTime.getTime()));
+  const sampled = useMemo(() => {
+    if (!coverBaseDate) return current;
+    const ms = activeTimeMs();
+    if (!current || !window || !covered || !coversInstant(window, ms)) return undefined;
+    return { ...current, data: sampleCoveredPlanets(window, ms) };
+  }, [coverBaseDate, current, window, covered]);
+
+  // Retain exactly the samples already mounted, independently of availability.
+  if (sampled && sampled !== previous) setPrevious(sampled);
+  const displayed = sampled ?? previous;
+  const data = displayed?.data;
+  const unavailable = coverBaseDate && !!displayed && !covered;
+  // A cached, shorter-than-requested window can expire within the same query key.
+  const { refetch, isFetching, isError } = query;
+  useEffect(() => {
+    if (autoFetch && current && !covered && !isFetching && !isError) void refetch();
+  }, [autoFetch, current, covered, isFetching, isError, refetch]);
 
   const failed = !!query.error && !query.error.isAbort;
   const pending = coverBaseDate && autoFetch && !displayed && !showFallback;
@@ -354,8 +377,8 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
   if (failed && !displayed && !showFallback) setShowFallback(true);
   if (displayed && showFallback) setShowFallback(false);
 
-  const source = displayed?.meta.source ?? (showFallback ? "FALLBACK_DATASET" : null);
-  const isFallback = isFallbackSource(source);
+  const source = unavailable ? null : displayed?.meta.source ?? (showFallback ? "FALLBACK_DATASET" : null);
+  const isFallback = unavailable || isFallbackSource(source);
 
   const hadFallbackRef = useRef(false);
   useEffect(() => {
@@ -367,13 +390,13 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
       return;
     }
 
-    if (displayed && !isFallbackSource(displayed.meta.source)) {
+    if (displayed && !isFallback) {
       markExplore("api_ready", { source: displayed.meta.source });
       if (hadFallbackRef.current) {
         markExplore("server_promoted", { source: displayed.meta.source });
       }
     }
-  }, [coverBaseDate, showFallback, displayed]);
+  }, [coverBaseDate, showFallback, displayed, isFallback]);
   const retry = () => { void query.refetch(); };
   const refresh = async () => {
     try {

@@ -4,16 +4,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropsWithChildren } from 'react';
 import fallback from '@/lib/fallback_planets.json';
 import { clockRuntime } from '@/lib/time/clockRuntime';
+import { useSolarStore } from '@/store/solarStore';
 import { useEphemeris } from './useEphemeris';
 
+const initialState = useSolarStore.getState();
 const instant = Date.parse('2026-12-15T23:30:00Z');
-function live(requestedDate = '2026-12-16') {
+function live(requestedDate = '2026-12-16', center = instant) {
   return Response.json({
     meta: { source: 'SPICE_KERNELS', requestedDate },
     data: fallback.data.map(body => ({
       ...body,
       trajectory: [-1, 1].map(offset => ({
-        timestamp: new Date(instant + offset * 1800000).toISOString(),
+        timestamp: new Date(center + offset * 1800000).toISOString(),
         position: body.position, velocity: { x: 0, y: 0, z: 0 },
       })),
     })),
@@ -21,6 +23,7 @@ function live(requestedDate = '2026-12-16') {
 }
 
 function mount(fetcher: ReturnType<typeof vi.fn>) {
+  useSolarStore.setState({ currentTime: new Date(instant), currentDate: '2026-12-15' });
   vi.stubGlobal('fetch', fetcher);
   vi.spyOn(clockRuntime, 'isInitialized').mockReturnValue(true);
   vi.spyOn(clockRuntime, 'getTimeMs').mockReturnValue(instant);
@@ -33,6 +36,7 @@ function mount(fetcher: ReturnType<typeof vi.fn>) {
 
 afterEach(() => {
   cleanup();
+  useSolarStore.setState(initialState);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -62,6 +66,86 @@ describe('Explore cold start', () => {
     expect(result.current.data[1].timestamp).toBe(new Date(instant + 5000).toISOString());
     expect(result.current.error).toBeNull();
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('does not publish the old request after a jump within the rebase threshold', async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockImplementation(() => new Promise(() => {}));
+    const { result } = mount(fetcher);
+    await waitFor(() => expect(result.current.isFallback).toBe(true));
+    const jumped = new Date('2026-12-20T12:00:00Z');
+    vi.mocked(clockRuntime.getTimeMs).mockReturnValue(jumped.getTime());
+    act(() => useSolarStore.setState({ currentTime: jumped, currentDate: '2026-12-20' }));
+    await act(async () => finish(live()));
+    expect(fetcher.mock.calls[1]?.[0]).toContain('date=2026-12-21');
+    expect(result.current.source).toBe('FALLBACK_DATASET');
+  });
+
+  it.each(['sun only', 'gap', 'outside', 'mixed incomplete', 'invalid position', 'empty'])(
+    'keeps fallback and retries invalid coverage (%s)', async problem => {
+      vi.useFakeTimers();
+      const payload = await live().json();
+      if (problem === 'sun only') payload.data = payload.data.slice(0, 1);
+      if (problem === 'empty') payload.data = [];
+      if (problem === 'invalid position') payload.data[1].position.x = null;
+      if (problem === 'mixed incomplete') {
+        payload.meta.source = 'SPICE_AND_FALLBACK';
+        payload.data[1].trajectory = [];
+      }
+      if (problem === 'gap') {
+        const points = payload.data[1].trajectory;
+        points.unshift(...[-100, -99, -98, -97].map(hours => ({
+          ...points[0], timestamp: new Date(instant + hours * 3600000).toISOString(),
+        })));
+      }
+      if (problem === 'outside') payload.data[1].trajectory[1].timestamp = '2026-12-15T23:10:00Z';
+      const fetcher = vi.fn(async () => Response.json(payload));
+      const { result } = mount(fetcher);
+      await act(async () => vi.advanceTimersByTimeAsync(200000));
+      expect(result.current.source).toBe('FALLBACK_DATASET');
+      expect(result.current.data).toEqual(fallback.data);
+      expect(result.current.error).toMatchObject({ type: 'VALIDATION_ERROR', canRetry: true });
+      expect(result.current.recoveryExhausted).toBe(true);
+    },
+  );
+
+  it('keeps the mounted scene and offers recovery after a failed jump', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(live()).mockResolvedValue(new Response(null, { status: 503 }));
+    const { result } = mount(fetcher);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    const mounted = result.current.data;
+    expect(mounted).toHaveLength(9);
+    const jumped = new Date('2033-01-02T12:00:00Z');
+    vi.mocked(clockRuntime.getTimeMs).mockReturnValue(jumped.getTime());
+    act(() => useSolarStore.setState({ currentTime: jumped, currentDate: '2033-01-02' }));
+    await act(async () => vi.advanceTimersByTimeAsync(200000));
+    expect(result.current.data).toBe(mounted);
+    expect(result.current.error?.canRetry).toBe(true);
+    expect(result.current.isFallback).toBe(true);
+    expect(result.current.recoveryExhausted).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(12);
+    fetcher.mockResolvedValue(live('2033-01-03', jumped.getTime()));
+    act(() => result.current.retry());
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(result.current.isFallback).toBe(false);
+    expect(result.current.data[1].timestamp).toBe(jumped.toISOString());
+  });
+
+  it('uses complete barycentric data without retries', async () => {
+    vi.useFakeTimers();
+    const payload = await live().json();
+    payload.meta.source = 'SPICE_AND_FALLBACK';
+    payload.data[8].referenceCenter = 'system_barycenter';
+    const fetcher = vi.fn(async () => Response.json(payload));
+    const { result } = mount(fetcher);
+    await act(async () => vi.advanceTimersByTimeAsync(200000));
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(result.current.source).toBe('SPICE_AND_FALLBACK');
+    expect(result.current.isFallback).toBe(true);
+    expect(result.current.data).toHaveLength(9);
+    expect(result.current.data[8].referenceCenter).toBe('system_barycenter');
   });
 
   it('stops on permanent errors without offering recovery', async () => {
