@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import fallbackOrbits from '@/lib/fallback_orbits.json';
+import type { EphemerisData } from '@/lib/types';
 import { HomePage } from '../HomePage';
 
 export const metadata: Metadata = {
@@ -6,5 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default function ExplorePage() {
-  return <HomePage initialFullOrbits={[]} initialTrajectoryData={[]} />;
+  return (
+    <HomePage
+      initialFullOrbits={fallbackOrbits.data as EphemerisData[]}
+      initialTrajectoryData={[]}
+    />
+  );
 }
