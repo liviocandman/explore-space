@@ -111,10 +111,11 @@ def sha256(path: Path) -> str:
         return digest.hexdigest()
 
 
-def verify_file(path: Path, entry: dict) -> None:
+def verify_file(path: Path, entry: dict, *, verify_hash: bool = True) -> None:
     require(path.is_file() and not path.is_symlink(), f"missing/unsafe file: {path.name}")
     require(path.stat().st_size == entry["bytes"], f"size mismatch: {path.name}")
-    require(sha256(path) == entry["sha256"], f"sha256 mismatch: {path.name}")
+    if verify_hash:
+        require(sha256(path) == entry["sha256"], f"sha256 mismatch: {path.name}")
 
 
 def read_json(path: Path) -> dict:

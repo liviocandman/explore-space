@@ -10,11 +10,10 @@ from typing import AsyncGenerator, Optional
 engine = None
 AsyncSessionLocal = None
 
-if settings.database_url:
-    
-    db_url = settings.database_url
+def create_db_engine(database_url: str):
+    db_url = database_url
     connect_args = {}
-    
+
     # asyncpg uses 'ssl' instead of 'sslmode'
     if "sslmode=disable" in db_url:
         db_url = db_url.replace("?sslmode=disable", "").replace("&sslmode=disable", "")
@@ -22,8 +21,20 @@ if settings.database_url:
     elif "sslmode=require" in db_url:
         db_url = db_url.replace("?sslmode=require", "").replace("&sslmode=require", "")
         connect_args["ssl"] = "require"
-        
-    engine = create_async_engine(db_url, echo=False, connect_args=connect_args)
+
+    engine_kwargs = {
+        "echo": False,
+        "connect_args": connect_args,
+        "pool_pre_ping": True,
+    }
+    if not db_url.startswith("sqlite"):
+        engine_kwargs["pool_recycle"] = 300
+
+    return create_async_engine(db_url, **engine_kwargs)
+
+
+if settings.database_url:
+    engine = create_db_engine(settings.database_url)
     AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 async def init_db():

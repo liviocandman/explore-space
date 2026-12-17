@@ -1,8 +1,21 @@
-import google.generativeai as genai
+from types import ModuleType
 from loguru import logger
 from app.core.config import settings
 
-genai.configure(api_key=settings.gemini_api_key)
+_genai: ModuleType | None = None
+_genai_configured: bool = False
+
+
+def _get_genai() -> ModuleType:
+    global _genai, _genai_configured
+    if _genai is None:
+        import google.generativeai as genai_module
+
+        _genai = genai_module
+    if not _genai_configured:
+        _genai.configure(api_key=settings.gemini_api_key)
+        _genai_configured = True
+    return _genai
 
 BODY_LABELS = {
     "10":  ("Sun", "Sol"),       "199": ("Mercury", "Mercúrio"),
@@ -94,6 +107,7 @@ async def ask_astronomer(
         {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
     ]
 
+    genai = _get_genai()
     model = genai.GenerativeModel(
         model_name=settings.gemini_model,
         system_instruction=system_prompt,
