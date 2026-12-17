@@ -5,7 +5,7 @@ import type { SampleStatus } from './types';
 import type { TemporalLookupCache } from '../temporalLookup';
 import type { TrajectorySegment } from '../trajectoryEngine';
 import { BODY_IDS } from '@/lib/types';
-import { MOON_PARENT_BY_ID, resolveBodySegmentsAtTime } from './trajectoryQueries';
+import { MOON_PARENT_BY_ID, resolveBodySegmentsAtTime, resolveFallbackStaticBody } from './trajectoryQueries';
 
 /**
  * High-level resolver for planetary bodies.
@@ -22,6 +22,17 @@ export function resolvePlanetFrame(
   // been merged into the master buffer. Prefer whichever buffer covers the
   // requested instant; a stale master endpoint must not mask fresh data.
   const segments = resolveBodySegmentsAtTime(bodyId, timeMs, fallbackSegments);
+  if (segments.length === 0) {
+    const staticFallback = resolveFallbackStaticBody(bodyId);
+    if (staticFallback) {
+      outAbsolutePositionKm.set(
+        staticFallback.position.x,
+        staticFallback.position.y,
+        staticFallback.position.z,
+      );
+      return 'ok';
+    }
+  }
   return samplePlanet(bodyId, timeMs, segments, outAbsolutePositionKm, lookupCache);
 }
 

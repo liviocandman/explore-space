@@ -63,8 +63,8 @@ export function SolarSystemLayer({ ephemerisData, source, isFallback, controlsUn
   // Publish the point-query window before the first scene frame. Rendering,
   // focus and HUD then resolve the same covered source while the worker lags.
   useLayoutEffect(() => {
-    if (ephemerisData?.length) setBaseTrajectoryData(ephemerisData);
-  }, [ephemerisData, setBaseTrajectoryData]);
+    if (ephemerisData?.length) setBaseTrajectoryData(ephemerisData, source);
+  }, [ephemerisData, source, setBaseTrajectoryData]);
 
   const { planetsToRender, ephemerisById } = usePlanetsToRender(ephemerisData, tier, viewMode);
 

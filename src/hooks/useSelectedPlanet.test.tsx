@@ -32,6 +32,7 @@ describe('useSelectedPlanet', () => {
     useSolarStore.setState({
       currentTime: new Date(START), timeSeekRevision: 0, selectedPlanet: MARS,
       baseTrajectorySegments: {},
+      fallbackStaticBodies: {},
       masterTrajectorySegments: { '499': segment(150_000_000), '399': segment(100_000_000) },
     });
   });
@@ -144,6 +145,31 @@ describe('useSelectedPlanet', () => {
     expect(result.current.planet?.distanceToParentKm).toBe(384_000);
     expect(result.current.planet?.position).toBeUndefined();
     expect(result.current.planet?.distanceFromSun).toBeUndefined();
+  });
+
+  it('uses static fallback planet telemetry when no trajectory segments are loaded', () => {
+    useSolarStore.setState({
+      masterTrajectorySegments: {},
+      baseTrajectorySegments: {},
+      fallbackStaticBodies: {
+        '499': {
+          position: { x: 200_000_000, y: 0, z: 0 },
+          velocity: { x: 0, y: 24, z: 0 },
+          timestamp: '2026-12-16T00:00:00Z',
+        },
+        '399': {
+          position: { x: 150_000_000, y: 0, z: 0 },
+          velocity: { x: 0, y: 30, z: 0 },
+          timestamp: '2026-12-16T00:00:00Z',
+        },
+      },
+    });
+    const { result } = renderHook(() => useSelectedPlanet());
+    expect(result.current.planet?.position).toEqual({ x: 200_000_000, y: 0, z: 0 });
+    expect(result.current.planet?.velocity).toEqual({ x: 0, y: 24, z: 0 });
+    expect(result.current.planet?.distanceFromSun).toBeCloseTo(200);
+    expect(result.current.earthPosition).toEqual({ x: 150_000_000, y: 0, z: 0 });
+    expect(result.current.staleSampleAt).toBeUndefined();
   });
 
   it('clears the panel when selection is removed', () => {
