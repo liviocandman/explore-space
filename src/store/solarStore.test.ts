@@ -56,6 +56,7 @@ describe('useSolarStore', () => {
       masterTrajectory: {},
       masterTrajectorySegments: {},
       baseTrajectorySegments: {},
+      fallbackStaticBodies: {},
       fullOrbits: {},
       orbitLines: {},
       fullOrbitStatus: {},
@@ -208,6 +209,35 @@ describe('useSolarStore', () => {
     expect(hasCoverageAtTime(segments, boundary + 1)).toBe(false);
     expect(hasCoverageAtTime(segments, boundary + 2)).toBe(true);
     expect(baseTrajectorySegments['599'].map(segment => segment.referenceCenter)).toEqual([undefined, 'system_barycenter']);
+  });
+
+  it('publishes static fallback bodies only for FALLBACK_DATASET and clears them on promotion', () => {
+    const { setBaseTrajectoryData } = useSolarStore.getState();
+    const fallbackPayload: EphemerisData[] = [
+      {
+        bodyId: '499',
+        name: 'Marte',
+        timestamp: '2026-12-16T00:00:00Z',
+        position: { x: -127_058_005.8, y: 7_495_586.3, z: -209_014_726.6 },
+        velocity: { x: -19.79, y: 0.26, z: 10.52 },
+      },
+    ];
+
+    setBaseTrajectoryData(fallbackPayload, 'FALLBACK_DATASET');
+    expect(useSolarStore.getState().baseTrajectorySegments).toEqual({});
+    expect(useSolarStore.getState().fallbackStaticBodies['499']).toEqual({
+      position: fallbackPayload[0].position,
+      velocity: fallbackPayload[0].velocity,
+      timestamp: fallbackPayload[0].timestamp,
+    });
+
+    // Live or unavailable non-fallback updates must clear static fallback states.
+    setBaseTrajectoryData(bodyPayload('499', makeTrajectory('2026-12-16T00:00:00Z', 3)), 'SPICE_KERNELS');
+    expect(useSolarStore.getState().fallbackStaticBodies).toEqual({});
+    expect(useSolarStore.getState().baseTrajectorySegments['499']).toHaveLength(1);
+
+    setBaseTrajectoryData(fallbackPayload, null);
+    expect(useSolarStore.getState().fallbackStaticBodies).toEqual({});
   });
 
   it('clearTrajectoryBuffer should clear both flattened and segmented pools', () => {

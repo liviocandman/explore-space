@@ -18,7 +18,18 @@ function getHeldTimestamp(segments: TrajectorySegment[], timeMs: number) {
 /** Sample only the selected body's telemetry at the DOM clock cadence. */
 export function useSelectedPlanet() {
   const displayTime = useDisplayTime();
-  const { selection, master, base, parentMaster, parentBase, earthMaster, earthBase, viewMode } = useSolarStore(
+  const {
+    selection,
+    master,
+    base,
+    fallbackBody,
+    parentMaster,
+    parentBase,
+    earthMaster,
+    earthBase,
+    earthFallback,
+    viewMode,
+  } = useSolarStore(
     useShallow((state) => {
       const selection = state.selectedPlanet;
       const parentId = selection?.parentId;
@@ -26,10 +37,12 @@ export function useSelectedPlanet() {
         selection,
         master: selection ? state.masterTrajectorySegments[selection.bodyId] : undefined,
         base: selection ? state.baseTrajectorySegments[selection.bodyId] : undefined,
+        fallbackBody: selection && !parentId ? state.fallbackStaticBodies?.[selection.bodyId] : undefined,
         parentMaster: parentId ? state.masterTrajectorySegments[parentId] : undefined,
         parentBase: parentId ? state.baseTrajectorySegments[parentId] : undefined,
         earthMaster: state.masterTrajectorySegments[BODY_IDS.EARTH],
         earthBase: state.baseTrajectorySegments[BODY_IDS.EARTH],
+        earthFallback: state.fallbackStaticBodies?.[BODY_IDS.EARTH],
         viewMode: state.viewMode,
         // Explicit seeks update immediately, without subscribing to playback snapshots.
         timeSeekRevision: state.timeSeekRevision,
@@ -44,9 +57,17 @@ export function useSelectedPlanet() {
   const bodySegments = selectSegmentsAtTime(master, base, timeMs);
   const parentSegments = selectSegmentsAtTime(parentMaster, parentBase, timeMs);
   const earthSegments = selectSegmentsAtTime(earthMaster, earthBase, timeMs);
-  const sample = sampleTrajectoryStateAtTime(bodySegments, timeMs);
+  const sample = bodySegments.length
+    ? sampleTrajectoryStateAtTime(bodySegments, timeMs)
+    : fallbackBody
+      ? { position: fallbackBody.position, velocity: fallbackBody.velocity, referenceCenter: undefined }
+      : null;
   const parent = sampleTrajectoryStateAtTime(parentSegments, timeMs);
-  const earth = sampleTrajectoryStateAtTime(earthSegments, timeMs);
+  const earth = earthSegments.length
+    ? sampleTrajectoryStateAtTime(earthSegments, timeMs)
+    : earthFallback
+      ? { position: earthFallback.position }
+      : null;
   const position = sample && (!selection.parentId || parent)
     ? {
       x: sample.position.x + (parent?.position.x ?? 0),

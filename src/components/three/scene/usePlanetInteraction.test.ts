@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { usePlanetInteraction } from './usePlanetInteraction';
+import { focusSceneBody, usePlanetInteraction } from './usePlanetInteraction';
 import { useSolarStore } from '@/store/solarStore';
 import { clockRuntime } from '@/lib/time/clockRuntime';
 import { buildTrajectorySegment, buildTrajectorySegments } from '@/lib/trajectoryEngine';
@@ -20,7 +20,7 @@ const planet: EphemerisData = {
 describe('planet interaction', () => {
   beforeEach(() => {
     clockRuntime.setTimeMs(START + 5000);
-    useSolarStore.setState({ masterTrajectorySegments: {}, baseTrajectorySegments: {} });
+    useSolarStore.setState({ masterTrajectorySegments: {}, baseTrajectorySegments: {}, fallbackStaticBodies: {} });
   });
 
   function interaction(data = planet) {
@@ -83,6 +83,30 @@ describe('planet interaction', () => {
     handlePlanetDoubleClick('499');
     expect(setTravelTarget).not.toHaveBeenCalled();
     expect(setSelectedPlanet).toHaveBeenCalledWith(expect.objectContaining({ bodyId: '499' }));
+  });
+
+  it('travels to active FALLBACK_DATASET static positions via double-click and HUD focus', () => {
+    const fallbackPos = { x: -127_058_005.8, y: 7_495_586.3, z: -209_014_726.6 };
+    useSolarStore.getState().setBaseTrajectoryData(
+      [{ bodyId: '499', name: 'Marte', timestamp: '2026-12-16T00:00:00Z', position: fallbackPos }],
+      'FALLBACK_DATASET',
+    );
+    const { handlePlanetDoubleClick, setTravelTarget, setViewMode, setSelectedPlanet, resetTravel } = interaction({
+      ...planet,
+      position: fallbackPos,
+      trajectory: undefined,
+    });
+
+    expect(handlePlanetDoubleClick('499')).toBe(true);
+    expect(setTravelTarget).toHaveBeenCalledWith(fallbackPos, expect.any(Number));
+    expect(setViewMode).toHaveBeenCalledWith('realistic');
+
+    setTravelTarget.mockClear();
+    expect(focusSceneBody(
+      { bodyId: '499', name: 'Marte', englishName: 'Mars' },
+      { setSelectedPlanet, resetTravel, setViewMode, setTravelTarget },
+    )).toBe(true);
+    expect(setTravelTarget).toHaveBeenCalledWith(fallbackPos, expect.any(Number));
   });
 
   it('does not bypass a master-buffer gap with an older payload trajectory', () => {

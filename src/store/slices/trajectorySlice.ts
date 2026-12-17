@@ -1,5 +1,5 @@
 import { StateCreator } from 'zustand';
-import type { EphemerisData, EphemerisTrajectory, OrbitLineData } from '@/lib/types';
+import type { DataSource, EphemerisData, EphemerisTrajectory, OrbitLineData } from '@/lib/types';
 import {
   type TrajectorySegment,
   flattenTrajectorySegments,
@@ -17,6 +17,8 @@ export interface TrajectoryState {
   masterTrajectorySegments: Record<string, TrajectorySegment[]>;
   /** Current point-query trajectories, kept separately until merged into master coverage. */
   baseTrajectorySegments: Record<string, TrajectorySegment[]>;
+  /** Static reference states rendered while active ephemeris source is FALLBACK_DATASET. */
+  fallbackStaticBodies: Record<string, EphemerisTrajectory>;
   
   // Full Cycle Buffer: Maps bodyId -> 100% of orbital period
   fullOrbits: Record<string, EphemerisTrajectory[]>;
@@ -29,7 +31,7 @@ export interface TrajectoryState {
 
 export interface TrajectoryActions {
   appendTrajectoryData: (data: EphemerisData[]) => void;
-  setBaseTrajectoryData: (data: EphemerisData[]) => void;
+  setBaseTrajectoryData: (data: EphemerisData[], source?: DataSource | null) => void;
   appendFullOrbits: (data: EphemerisData[]) => void;
   clearTrajectoryBuffer: () => void;
   setFullOrbitStatus: (ids: string[], status: FullOrbitStatus, retryAt?: number) => void;
@@ -49,6 +51,7 @@ export const createTrajectorySlice: StateCreator<
   masterTrajectory: {},
   masterTrajectorySegments: {},
   baseTrajectorySegments: {},
+  fallbackStaticBodies: {},
   fullOrbits: {},
   orbitLines: {},
   fullOrbitStatus: {},
@@ -121,15 +124,38 @@ export const createTrajectorySlice: StateCreator<
       };
     }),
 
-  setBaseTrajectoryData: (data) => set(() => {
+  setBaseTrajectoryData: (data, source) => set(() => {
     const next: Record<string, TrajectorySegment[]> = {};
+    const fallbackStaticBodies: Record<string, EphemerisTrajectory> = {};
+    const allowStaticFallback = source === 'FALLBACK_DATASET';
+
     data.forEach((body) => {
       const segments = [body, ...(body.additionalTrajectories ?? [])].flatMap(({ trajectory, referenceCenter }) =>
         trajectory?.length ? buildTrajectorySegments(trajectory, body.bodyId, referenceCenter ?? undefined) : [],
       );
-      if (segments.length) next[body.bodyId] = segments.sort((a, b) => a.startTimeMs - b.startTimeMs);
+      if (segments.length) {
+        next[body.bodyId] = segments.sort((a, b) => a.startTimeMs - b.startTimeMs);
+      } else if (
+        allowStaticFallback &&
+        body.position &&
+        Number.isFinite(body.position.x) &&
+        Number.isFinite(body.position.y) &&
+        Number.isFinite(body.position.z)
+      ) {
+        fallbackStaticBodies[body.bodyId] = {
+          position: { ...body.position },
+          velocity:
+            body.velocity &&
+            Number.isFinite(body.velocity.x) &&
+            Number.isFinite(body.velocity.y) &&
+            Number.isFinite(body.velocity.z)
+              ? { ...body.velocity }
+              : undefined,
+          timestamp: body.timestamp,
+        };
+      }
     });
-    return { baseTrajectorySegments: next };
+    return { baseTrajectorySegments: next, fallbackStaticBodies };
   }),
 
   appendFullOrbits: (data) =>

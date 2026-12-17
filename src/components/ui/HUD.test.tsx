@@ -11,6 +11,7 @@ global.config = global.config || {};
 
 import { render, screen, fireEvent } from '@testing-library/react';
 import { clockRuntime } from '@/lib/time/clockRuntime';
+import type { EphemerisTrajectory } from '@/lib/types';
 import { buildTrajectorySegments, type TrajectorySegment } from '@/lib/trajectoryEngine';
 import { useExperienceStore } from '@/store/experienceStore';
 import { HUD } from './HUD';
@@ -28,6 +29,7 @@ const { solarState } = vi.hoisted(() => {
       currentTime: new Date('2026-03-26T00:00:00.000Z'),
       masterTrajectorySegments: {} as Record<string, TrajectorySegment[]>,
       baseTrajectorySegments: {},
+      fallbackStaticBodies: {} as Record<string, EphemerisTrajectory>,
       viewMode: 'didactic' as const,
       isPlaying: false,
       toggleViewMode: vi.fn(),
@@ -90,6 +92,7 @@ describe('HUD', () => {
     mockUIState.isFavoritesOpen = false;
     mockUIState.isAuthModalOpen = false;
     solarState.masterTrajectorySegments = {};
+    solarState.fallbackStaticBodies = {};
     solarState.selectedPlanet = { bodyId: '399', englishName: 'Earth' };
   });
 
@@ -189,6 +192,16 @@ describe('HUD', () => {
     solarState.masterTrajectorySegments = { '399': buildTrajectorySegments([{ timestamp, position }], '399') };
     render(<HUD />);
     expect(solarState.setTravelTarget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Viajar' }));
+    expect(solarState.setTravelTarget).toHaveBeenCalledWith(position, expect.any(Number));
+  });
+
+  it('travels to static fallback planet positions from the HUD when degraded', () => {
+    const position = { x: 16_273_743.4, y: -9_375, z: -146_338_433.3 };
+    solarState.fallbackStaticBodies = {
+      '399': { timestamp: '2026-12-16T00:00:00Z', position },
+    };
+    render(<HUD isFallback />);
     fireEvent.click(screen.getByRole('button', { name: 'Viajar' }));
     expect(solarState.setTravelTarget).toHaveBeenCalledWith(position, expect.any(Number));
   });
