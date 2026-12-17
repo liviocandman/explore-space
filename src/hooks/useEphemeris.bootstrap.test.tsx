@@ -124,12 +124,12 @@ describe('Explore cold start', () => {
     const jumped = new Date('2033-01-02T12:00:00Z');
     vi.mocked(clockRuntime.getTimeMs).mockReturnValue(jumped.getTime());
     act(() => useSolarStore.setState({ currentTime: jumped, currentDate: '2033-01-02' }));
-    await act(async () => vi.advanceTimersByTimeAsync(200000));
+    await act(async () => vi.advanceTimersByTimeAsync(220000));
     expect(result.current.data).toBe(mounted);
     expect(result.current.error?.canRetry).toBe(true);
     expect(result.current.isFallback).toBe(true);
     expect(result.current.recoveryExhausted).toBe(true);
-    expect(fetcher).toHaveBeenCalledTimes(12);
+    expect(fetcher).toHaveBeenCalledTimes(20);
     fetcher.mockResolvedValue(live('2033-01-03', jumped.getTime()));
     act(() => result.current.retry());
     await act(async () => vi.advanceTimersByTimeAsync(10));
@@ -181,13 +181,65 @@ describe('Explore cold start', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event('visibilitychange'));
-    await advance(200000);
+    await advance(220000);
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect(fetcher).toHaveBeenCalledTimes(11);
+    expect(fetcher).toHaveBeenCalledTimes(19);
     expect(result.current.recoveryExhausted).toBe(true);
     fetcher.mockResolvedValue(live());
     act(() => result.current.retry());
     await advance(10);
+    expect(result.current.source).toBe('SPICE_KERNELS');
+    expect(result.current.recoveryExhausted).toBe(false);
+  });
+
+  it('promotes within 5s when Fly finishes booting at 25s during fast 503s', async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const fetcher = vi.fn().mockImplementation(async () => (
+      Date.now() - startedAt >= 25_000 ? live() : new Response(null, { status: 503 })
+    ));
+    const { result } = mount(fetcher);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(24_900); });
+    expect(result.current.source).toBe('FALLBACK_DATASET');
+    // Server becomes ready at t=25s; promotion must happen within 5s, not 20-30s.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(result.current.source).toBe('SPICE_KERNELS');
+    expect(result.current.isFallback).toBe(false);
+  });
+
+  it('treats HTTP 499 proxy aborts as retryable and recovers automatically', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 499 }))
+      .mockResolvedValue(live());
+    const { result } = mount(fetcher);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result.current.source).toBe('SPICE_KERNELS');
+    expect(result.current.isFallback).toBe(false);
+  });
+
+  it('refetches immediately on tab return or online event after recovery exhaustion', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const fetcher = vi.fn().mockImplementation(async () => new Response(null, { status: 503 }));
+    const { result } = mount(fetcher);
+    await act(async () => { await vi.advanceTimersByTimeAsync(220_000); });
+    expect(result.current.recoveryExhausted).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(19);
+
+    fetcher.mockResolvedValue(live());
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(fetcher).toHaveBeenCalledTimes(19);
+
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(20);
     expect(result.current.source).toBe('SPICE_KERNELS');
     expect(result.current.recoveryExhausted).toBe(false);
   });
