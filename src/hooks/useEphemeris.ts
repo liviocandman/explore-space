@@ -122,7 +122,12 @@ function validateData(data: EphemerisData[]): EphemerisData[] {
 }
 
 const fallbackData = validateData(fallback.data as EphemerisData[]);
-const recoveryDelays = [3000, 6000, 12000, 20000, 30000, 30000, 30000, 30000];
+// Stay responsive (2-5s) through Fly's typical 15-45s cold start, then back off
+// gradually up to ~177s (aligned with Fly's 180s readiness grace_period).
+const recoveryDelays = [
+  2000, 3000, 3000, 4000, 4000, 5000, 5000, 5000, 5000,
+  8000, 10000, 15000, 20000, 25000, 30000, 30000,
+];
 
 function waitForVisibility(signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -196,7 +201,7 @@ async function fetchEphemeris({
       throw new EphemerisFetchError(
         "NASA_API_ERROR",
         `API error: ${response.status} ${response.statusText}`,
-        response.status === 408 || response.status === 429 || response.status >= 500,
+        response.status === 408 || response.status === 429 || response.status === 499 || response.status >= 500,
         undefined,
         false,
         parseRetryAfter(response.headers?.get('Retry-After') ?? null),
@@ -379,6 +384,22 @@ export function useEphemeris(options: UseEphemerisOptions = {}) {
 
   const source = unavailable ? null : displayed?.meta.source ?? (showFallback ? "FALLBACK_DATASET" : null);
   const isFallback = unavailable || isFallbackSource(source);
+  const queryError = query.error;
+
+  useEffect(() => {
+    if (!coverBaseDate || !autoFetch || !isFallback || !isError || !queryError?.canRetry) return;
+    const tryRecover = () => {
+      if (document.hidden || isFetching) return;
+      if ((queryError.retryAt ?? 0) > Date.now()) return;
+      void refetch();
+    };
+    document.addEventListener("visibilitychange", tryRecover);
+    globalThis.addEventListener("online", tryRecover);
+    return () => {
+      document.removeEventListener("visibilitychange", tryRecover);
+      globalThis.removeEventListener("online", tryRecover);
+    };
+  }, [coverBaseDate, autoFetch, isFallback, isError, queryError, isFetching, refetch]);
 
   useEffect(() => {
     if (!coverBaseDate) return;
