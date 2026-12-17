@@ -153,7 +153,7 @@ def obtain_manifest(lock: dict, root: Path, source_dir: Path | None, deadline: f
         temporary.unlink(missing_ok=True)
 
 
-def verify_inventory(directory: Path, manifest: dict, *, installed: bool = True):
+def verify_inventory(directory: Path, manifest: dict, *, installed: bool = True, verify_hashes: bool = True):
     require(directory.is_dir() and not directory.is_symlink(), "missing/unsafe installation directory")
     actual = []
     for path in directory.rglob("*"):
@@ -165,7 +165,7 @@ def verify_inventory(directory: Path, manifest: dict, *, installed: bool = True)
     allowed = set(KERNEL_PATHS) | ({"manifest.json", "installation.json"} if installed else set())
     require(set(actual) <= allowed and set(KERNEL_PATHS) <= set(actual), "installed inventory mismatch")
     for entry in manifest["files"]:
-        verify_file(directory / entry["path"], entry)
+        verify_file(directory / entry["path"], entry, verify_hash=verify_hashes)
 
 
 def receipt_for(lock: dict) -> dict:
@@ -209,16 +209,27 @@ def write_receipt(directory: Path, lock: dict):
         temporary.unlink(missing_ok=True)
 
 
-def verify_installation(directory: Path, lock: dict, *, repair_receipt: bool = False, science=run_science, deadline=None) -> dict:
+def verify_installation(
+    directory: Path,
+    lock: dict,
+    *,
+    repair_receipt: bool = False,
+    science=run_science,
+    deadline=None,
+    verify_hashes: bool = True,
+) -> dict:
     descriptor = lock["current"]
     verify_file(directory / "manifest.json", descriptor["manifest"])
     manifest = validate_manifest(read_json(directory / "manifest.json"), "kernels", descriptor["version"])
-    verify_inventory(directory, manifest)
     try:
         receipt = read_json(directory / "installation.json")
-        valid = all(receipt.get(k) == v for k, v in receipt_for(lock).items())
+        valid = isinstance(receipt, dict) and all(receipt.get(k) == v for k, v in receipt_for(lock).items())
     except (OSError, ValueError, AttributeError):
         valid = False
+    # Fast-path skips kernel SHA-256 hashing only when an immutable release already
+    # has a matching manifest and receipt; receipt repair/missing receipt always hashes.
+    effective_verify_hashes = verify_hashes or not valid
+    verify_inventory(directory, manifest, verify_hashes=effective_verify_hashes)
     if not valid:
         require(repair_receipt, "missing/incompatible installation receipt; run --ensure offline")
         science(directory, manifest, deadline or time.monotonic() + 900)
@@ -257,21 +268,36 @@ def extract_kernels(archive: Path, destination: Path, manifest: dict):
     require(set(entries) <= seen, "ZIP missing required files")
 
 
-def ensure_installation(root: Path, lock_path: Path = DEFAULT_LOCK, *, source_dir: Path | None = None,
-                        verify_only: bool = False, science=run_science, lock_timeout: float = 90) -> tuple[Path, dict]:
+def ensure_installation_with_manifest(
+    root: Path,
+    lock_path: Path = DEFAULT_LOCK,
+    *,
+    source_dir: Path | None = None,
+    verify_only: bool = False,
+    science=run_science,
+    lock_timeout: float = 90,
+    verify_hashes: bool = True,
+) -> tuple[Path, dict, dict]:
     lock = validate_lock(read_json(lock_path), "kernels")
     destination = effective_directory(root, lock)
     deadline = time.monotonic() + 900
     if verify_only:
-        verify_installation(destination, lock, science=science, deadline=deadline)
-        return destination, lock
+        manifest = verify_installation(destination, lock, science=science, deadline=deadline, verify_hashes=True)
+        return destination, lock, manifest
     with installation_lock(root, lock_timeout):
         if destination.exists() or destination.is_symlink():
             try:
-                verify_installation(destination, lock, repair_receipt=True, science=science, deadline=deadline)
+                manifest = verify_installation(
+                    destination,
+                    lock,
+                    repair_receipt=True,
+                    science=science,
+                    deadline=deadline,
+                    verify_hashes=verify_hashes,
+                )
             except Exception as exc:
                 raise AssetError(f"installed version corrupt/incompatible; preserved at {destination}: {exc}") from exc
-            return destination, lock
+            return destination, lock, manifest
         manifest, content = obtain_manifest(lock, root, source_dir, deadline)
         adoptable = True
         try:
@@ -316,4 +342,26 @@ def ensure_installation(root: Path, lock_path: Path = DEFAULT_LOCK, *, source_di
             part.unlink(missing_ok=True)
             if staging.exists():
                 shutil.rmtree(staging)
-        return destination, lock
+        return destination, lock, manifest
+
+
+def ensure_installation(
+    root: Path,
+    lock_path: Path = DEFAULT_LOCK,
+    *,
+    source_dir: Path | None = None,
+    verify_only: bool = False,
+    science=run_science,
+    lock_timeout: float = 90,
+    verify_hashes: bool = True,
+) -> tuple[Path, dict]:
+    destination, lock, _ = ensure_installation_with_manifest(
+        root,
+        lock_path,
+        source_dir=source_dir,
+        verify_only=verify_only,
+        science=science,
+        lock_timeout=lock_timeout,
+        verify_hashes=verify_hashes,
+    )
+    return destination, lock

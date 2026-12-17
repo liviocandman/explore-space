@@ -2,32 +2,45 @@
 """CMD-only bootstrap. Fly release_command runs without this volume consumer."""
 import os
 import signal
-import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import uvicorn
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
 from app.core.config import settings  # noqa: E402
-from app.services.kernel_installation import ensure_installation  # noqa: E402
+from app.services.kernel_installation import ensure_installation_with_manifest  # noqa: E402
 
 
 def cancel(_signum, _frame):
     raise SystemExit(143)
 
 
+def main() -> int:
+    if settings.spice_enabled:
+        verify_hashes = settings.spice_verify_sha256_on_boot
+        destination, lock, manifest = ensure_installation_with_manifest(
+            settings.spice_kernel_root,
+            settings.spice_lock_path,
+            verify_hashes=verify_hashes,
+        )
+        from app.services.spice_kernel_manager import register_preverified_installation
+
+        register_preverified_installation(
+            destination,
+            lock,
+            manifest,
+            verified_hashes=verify_hashes,
+        )
+
+    port = int(os.environ.get("PORT", "8080"))
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port)
+    return 0
+
+
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancel)
-    if settings.spice_enabled:
-        ensure_installation(settings.spice_kernel_root, settings.spice_lock_path)
-    arguments = ["app.main:app", "--host", "0.0.0.0", "--port", os.environ.get("PORT", "8080")]
-    if os.name == "nt":
-        # Windows exec spawns rather than replacing the PID. Keep a supervised
-        # child for local development and propagate cancellation on shutdown.
-        child = subprocess.Popen([sys.executable, "-m", "uvicorn", *arguments])
-        try:
-            raise SystemExit(child.wait())
-        finally:
-            if child.poll() is None:
-                child.terminate()
-                child.wait(timeout=10)
-    os.execvp("uvicorn", ["uvicorn", *arguments])
+    raise SystemExit(main())

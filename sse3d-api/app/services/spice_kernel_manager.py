@@ -33,6 +33,37 @@ class SpiceRuntimeStatus:
 
 
 _status = SpiceRuntimeStatus()
+_preverified_boot: tuple[Path, dict, dict, bool] | None = None
+
+
+def register_preverified_installation(
+    directory: Path,
+    lock: dict,
+    manifest: dict,
+    *,
+    verified_hashes: bool = False,
+) -> None:
+    """Record a kernel installation already verified during this process boot."""
+    global _preverified_boot
+    _preverified_boot = (directory.resolve(), lock, manifest, verified_hashes)
+
+
+def _consume_preverified_installation(
+    directory: Path,
+    lock: dict,
+    *,
+    require_hashes: bool,
+) -> dict | None:
+    global _preverified_boot
+    if _preverified_boot is None:
+        return None
+    cached_dir, cached_lock, cached_manifest, cached_verified_hashes = _preverified_boot
+    _preverified_boot = None
+    if require_hashes and not cached_verified_hashes:
+        return None
+    if cached_dir == directory.resolve() and cached_lock == lock:
+        return cached_manifest
+    return None
 
 
 def _index_coverage(coverage: dict) -> dict[str, list[tuple[float, float]]]:
@@ -54,7 +85,13 @@ def _index_coverage(coverage: dict) -> dict[str, list[tuple[float, float]]]:
     return result
 
 
-def initialize_spice_kernels(kernel_directory: Path | None = None, *, kernel_lock: dict | None = None, validate_coverage: bool = True) -> SpiceRuntimeStatus:
+def initialize_spice_kernels(
+    kernel_directory: Path | None = None,
+    *,
+    kernel_lock: dict | None = None,
+    validate_coverage: bool = True,
+    verify_hashes: bool | None = None,
+) -> SpiceRuntimeStatus:
     """Load once before HTTP startup. No downloader, background reload or hot swap."""
     global _status
     if _status.ready:
@@ -65,7 +102,16 @@ def initialize_spice_kernels(kernel_directory: Path | None = None, *, kernel_loc
     try:
         lock = validate_lock(kernel_lock if kernel_lock is not None else read_json(settings.spice_lock_path), "kernels")
         directory = effective_directory(settings.spice_kernel_root, lock) if kernel_directory is None else kernel_directory
-        manifest = verify_installation(directory, lock)
+        effective_verify_hashes = (
+            settings.spice_verify_sha256_on_boot if verify_hashes is None else verify_hashes
+        )
+        manifest = _consume_preverified_installation(
+            directory,
+            lock,
+            require_hashes=effective_verify_hashes,
+        )
+        if manifest is None:
+            manifest = verify_installation(directory, lock, verify_hashes=effective_verify_hashes)
         descriptor = lock["current"]
         _status.version = descriptor["version"]
         _status.manifest_sha256 = descriptor["manifest"]["sha256"]
@@ -111,6 +157,8 @@ def initialize_spice_kernels(kernel_directory: Path | None = None, *, kernel_loc
 
 
 def shutdown_spice_kernels() -> None:
+    global _preverified_boot
+    _preverified_boot = None
     try:
         spice.kclear()
     finally:

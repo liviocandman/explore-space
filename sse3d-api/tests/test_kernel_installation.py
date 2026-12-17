@@ -15,6 +15,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from app.services import asset_contract
 from app.services.asset_contract import (
     AssetError, KERNEL_PATHS, PROFILE, read_json, validate_descriptor, validate_lock,
     validate_manifest,
@@ -22,7 +23,7 @@ from app.services.asset_contract import (
 from app.services.body_catalog import ALL_BODY_IDS
 from app.services.kernel_installation import (
     BACKEND_ROOT, _download, effective_directory, ensure_installation, extract_kernels,
-    receipt_for, resolve_kernel_root,
+    receipt_for, resolve_kernel_root, verify_installation,
 )
 
 
@@ -309,3 +310,68 @@ async def test_production_transport_rejects_real_untrusted_tls(tmp_path, monkeyp
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_fast_path_verification_skips_kernel_sha256_and_enforces_invariants(package):
+    directory, _ = install(package)
+    manifest_path = directory / "manifest.json"
+
+    # Normal fast-path boot: only manifest.json is hashed; the 8 immutable kernel files skip SHA-256.
+    with patch("app.services.asset_contract.sha256", wraps=asset_contract.sha256) as sha_spy:
+        verify_installation(directory, package["lock"], verify_hashes=False)
+        assert [call.args[0] for call in sha_spy.call_args_list] == [manifest_path]
+
+    with patch("app.services.asset_contract.sha256", wraps=asset_contract.sha256) as sha_spy:
+        ensure_installation(package["root"], package["lock_file"], verify_hashes=False)
+        assert [call.args[0] for call in sha_spy.call_args_list] == [manifest_path]
+
+    # verify_only (--verify-only) always performs full SHA-256 verification on all 8 kernels + manifest.
+    with patch("app.services.asset_contract.sha256", wraps=asset_contract.sha256) as sha_spy:
+        ensure_installation(package["root"], package["lock_file"], verify_only=True, verify_hashes=False)
+        hashed_paths = {call.args[0] for call in sha_spy.call_args_list}
+        assert manifest_path in hashed_paths
+        for kernel_rel in KERNEL_PATHS:
+            assert (directory / kernel_rel) in hashed_paths
+
+    # Fast-path still catches unexpected extra files in the release directory.
+    rogue = directory / "spk" / "rogue.bsp"
+    rogue.write_bytes(b"rogue")
+    try:
+        with pytest.raises(AssetError, match="inventory mismatch"):
+            verify_installation(directory, package["lock"], verify_hashes=False)
+    finally:
+        rogue.unlink(missing_ok=True)
+
+    # Fast-path still catches size mismatches.
+    target = directory / KERNEL_PATHS[0]
+    original = target.read_bytes()
+    target.write_bytes(original + b"extra")
+    try:
+        with pytest.raises(AssetError, match="size mismatch"):
+            verify_installation(directory, package["lock"], verify_hashes=False)
+    finally:
+        target.write_bytes(original)
+
+    # Receipt repair always falls back to full SHA-256 verification even when verify_hashes=False.
+    (directory / "installation.json").write_text('{"validationProfile":"other"}')
+    with patch("app.services.asset_contract.sha256", wraps=asset_contract.sha256) as sha_spy:
+        ensure_installation(
+            package["root"],
+            package["lock_file"],
+            science=accept_science,
+            verify_hashes=False,
+        )
+        hashed_paths = {call.args[0] for call in sha_spy.call_args_list}
+        for kernel_rel in KERNEL_PATHS:
+            assert (directory / kernel_rel) in hashed_paths
+        assert read_json(directory / "installation.json") == receipt_for(package["lock"])
+
+    # Same-size content corruption is still caught by default full verification (verify_hashes=True).
+    same_size_corrupt = b"X" * len(original)
+    assert same_size_corrupt != original
+    target.write_bytes(same_size_corrupt)
+    with pytest.raises(AssetError, match="sha256 mismatch"):
+        verify_installation(directory, package["lock"])
+    with pytest.raises(AssetError, match="preserved"):
+        ensure_installation(package["root"], package["lock_file"])
+    assert target.read_bytes() == same_size_corrupt

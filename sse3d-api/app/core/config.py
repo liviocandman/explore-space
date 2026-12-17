@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     # SPICE kernel configuration
     spice_enabled: bool = True
     spice_strict_kernels: bool = False
+    spice_verify_sha256_on_boot: bool = False
     # Installation base; releases/<lock version> is resolved once at startup.
     spice_kernel_dir: str = "kernels"
     spice_lock_file: str = "assets/kernels.lock.json"
