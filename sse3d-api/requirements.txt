@@ -1,4 +1,4 @@
-fastapi==0.115.8
+fastapi==0.170.1
 uvicorn[standard]==0.34.0
 pydantic==2.10.6
 pydantic-settings==2.7.1
@@ -8,13 +8,7 @@ google-generativeai==0.8.4
 sqlmodel==0.0.22
 alembic==1.14.1
 asyncpg==0.30.0
-pytest==8.3.4
-pytest-asyncio==0.25.3
-respx==0.22.0
-httpx[test]==0.28.1
-PyJWT==2.9.0
-cryptography==43.0.3
-python-jose[cryptography]==3.3.0
+PyJWT==2.15.1
 aiosqlite==0.21.0
 loguru==0.7.2
 spiceypy==6.0.0
